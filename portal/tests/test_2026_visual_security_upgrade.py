@@ -6,18 +6,16 @@ from app.database import SessionLocal
 from app.models import User
 
 
-def test_landing_photography_referenced_and_files_served(sandbox):
+def test_landing_preserves_submitted_photo_free_layout(sandbox):
     client, _, _ = sandbox
     page = client.get('/')
     assert page.status_code == 200
-    for name in ('cattle-feed','grain-harvest','livestock-investment','field-milking',
-                 'agri-transport','cattle-delivery'):
-        path=f'/static/img/stories/{name}.webp'
-        assert path in page.text
-        asset=client.get(path)
-        assert asset.status_code == 200
-        assert asset.headers['content-type'].startswith('image/webp')
-    assert 'visual-stories' in page.text
+    assert 'APPLICATION TRACKER' in page.text
+    assert 'Turn your ideas into' in page.text
+    assert '/static/img/ceda-logo.webp' in page.text
+    assert '/static/img/stories/' not in page.text
+    assert 'visual-stories' not in page.text
+    assert 'hero-photography' not in page.text
 
 
 def test_evaluator_can_browse_all_submitted_ideas_but_cannot_score_unassigned(sandbox):

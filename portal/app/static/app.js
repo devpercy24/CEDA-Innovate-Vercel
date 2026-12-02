@@ -426,12 +426,6 @@ document.querySelectorAll('form[data-autosubmit]').forEach((form) => {
   form.addEventListener('change', () => form.requestSubmit());
 });
 
-// No tracking scripts: local visual animation with reduced-motion accessibility.
-if (typeof IntersectionObserver !== 'undefined' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-  document.documentElement.classList.add('js-reveals');
-  const observer = new IntersectionObserver(items => { items.forEach(e => { if(e.isIntersecting) {e.target.classList.add('is-visible'); observer.unobserve(e.target);} }); }, {threshold:0.12});
-  document.querySelectorAll('.reveal-on-scroll').forEach(el=>observer.observe(el));
-}
 (function() {
  const heatmap=document.querySelector('[data-decision-heatmap]');
  if(!heatmap)return;
