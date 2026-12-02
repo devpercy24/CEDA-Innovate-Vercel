@@ -1,0 +1,6 @@
+{% extends 'app_base.html' %}{% block title %}Alert subscriptions — CEDA Innovate{% endblock %}{% block workspace_content %}
+<div class="page-intro"><div><small>MY ACCOUNT / ALERTS</small><h1>Notification subscriptions</h1><p class="muted">Choose whether to receive free email updates for your applications and feedback. In-app notifications always remain available.</p></div></div>
+{% if updated %}<p class="form-success" role="status">Your notification preferences have been saved.</p>{% endif %}
+<section class="white-card"><h3>Free email alerts</h3><p>We'll send alerts to <strong>{{user.email}}</strong> when your submission status changes or a reviewer leaves feedback. You can unsubscribe at any time.</p>
+<form action="/preferences" method="post"><input type="hidden" name="return_to" value="alerts"><label class="switchline">Subscribe to free email updates <input type="checkbox" name="email_updates" {% if prefs and prefs.email_updates %}checked{% endif %}></label><p class="hint">Email requires our verified sender configuration. SMS delivery is not currently enabled.</p><button class="btn" type="submit">Save subscription</button></form></section>
+{% endblock %}

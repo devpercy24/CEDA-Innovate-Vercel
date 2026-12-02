@@ -1,0 +1,18 @@
+{% extends 'app_base.html' %}
+{% block title %}Support agents — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="staff-dashboard">
+ <div class="page-intro"><div><small>WORKSPACE / ACCESS MANAGEMENT</small><h1>Support agents</h1><p class="muted">Review consultant accounts and their access. Account changes are made through the audited people directory.</p></div><a class="outline-btn" href="/admin?account_role=agent#accounts">Manage agent permissions</a></div>
+ <div class="decision-metrics">
+  <article class="white-card"><small class="eyebrow">TOTAL ACCOUNTS</small><h2>{{agents|length}}</h2><p class="muted">Registered support agents</p></article>
+  <article class="white-card"><small class="eyebrow">ACTIVE ACCOUNTS</small><h2>{{active_agents}}</h2><p class="muted">Currently allowed to sign in</p></article>
+  <article class="white-card"><small class="eyebrow">VERIFIED ACCOUNTS</small><h2>{{verified_agents}}</h2><p class="muted">Verified for portal access</p></article>
+ </div>
+ <section class="white-card"><div class="staff-card-title"><h2>Agent directory</h2><span class="status">Account oversight</span></div>
+ <div class="agent-directory">
+ {% for agent in agents %}
+ <article class="agent-directory-entry"><span class="agent-monogram" aria-hidden="true">{{agent.first_name[:1]}}{{agent.last_name[:1]}}</span><div class="agent-directory-person"><strong>{{agent.first_name}} {{agent.last_name}}</strong><small>{{agent.email}}</small></div><span class="status">{{'Active' if agent.is_active else 'Disabled'}}</span><span class="status">{{'Verified' if agent.verified else 'Pending verification'}}</span><a class="outline-btn" href="/admin?q={{agent.email|urlencode}}&account_role=agent#accounts">Manage</a></article>
+ {% else %}<p class="staff-empty">No agents have been registered. Assign the consultant role from People and permissions.</p>{% endfor %}
+ </div></section>
+</div>
+{% endblock %}

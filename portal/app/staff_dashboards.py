@@ -75,7 +75,7 @@ def admin_overview(db):
             'resubmitted': ('assign', 'Assign evaluators', 'assignment'),
             'under_review': ('review', 'Check review', 'assignment'),
             'feedback_requested': ('feedback', 'Check response', 'progress'),
-            'review_complete': ('decision', 'Check handoff', 'progress'),
+            'review_complete': ('decision', 'Review for approval', 'decision'),
         }[idea.status]
         priority = priorities.get(idea.id, 'normal')
         rows.append(dict(idea=idea, label=label, target=target, days=days, overdue=overdue,
@@ -230,4 +230,4 @@ def adjudicator_overview(db):
                 metrics=[('Ready for decision', len(pending), 'Completed evaluations'),
                          ('Panel disagreements', len(flags), 'Split recommendations or ≥2 point spread'),
                          ('Decisions this month', decisions_this_month, 'Approvals and rejections'),
-                         ('Average score', f'{mean(totals):.1f} / 10' if totals else '—', 'Across cases awaiting decision')])
+                         ('Average score', f'{mean(totals) / 2:.1f} / 5' if totals else '—', 'Across cases awaiting decision')])

@@ -148,7 +148,7 @@ def test_landing_logo_idea360_and_separate_dashboards(sandbox):
     assert client.get('/static/img/ceda-logo.webp').status_code == 200
 
     for name, keyword in [
-        ('applicant', 'Start an idea'),
+        ('applicant', 'Submit an idea'),
         ('admin', 'Administration workspace'),
         ('evaluator', 'Evaluator workspace'),
         ('adjudicator', 'Adjudication workspace'),
@@ -272,9 +272,10 @@ def test_owner_isolation_reviewer_visibility_and_adjudication(sandbox):
     ).status_code == 403
 
     login('evaluator')
-    assert client.get(
-        f'/ideas/{idea_id}/assessment'
-    ).status_code == 404
+    assert client.get(f'/ideas/{idea_id}/assessment').status_code == 200
+    assert client.post(f'/ideas/{idea_id}/assessment/notes', headers=h, data={
+        'step': 1, 'visibility': 'internal', 'message': 'Unassigned reviewer must not write.'
+    }).status_code == 403
 
     with SessionLocal() as db:
         evaluator_id = db.scalar(
@@ -363,6 +364,7 @@ def test_owner_isolation_reviewer_visibility_and_adjudication(sandbox):
     ).status_code == 409
 
     for decision in ('approved', 'awarded'):
+        login('admin' if decision == 'approved' else 'adjudicator')
         response = client.post(
             f'/ideas/{idea_id}/status',
             headers=h,
@@ -375,6 +377,11 @@ def test_owner_isolation_reviewer_visibility_and_adjudication(sandbox):
         assert response.status_code == 303
 
     login('applicant')
+    for kind in ('approved', 'awarded'):
+        cert = client.get(f'/ideas/{idea_id}/certificate/{kind}')
+        assert cert.status_code == 200 and cert.content.startswith(b'%PDF')
+    assert client.post(f'/ideas/{idea_id}/feedback',headers=h,data={'message':'Which branch should I visit?'}).status_code == 200
+    assert 'Applicant Demo' in client.get(f'/ideas/{idea_id}/assessment').text
     assert 'Please validate seasonal irrigation demand.' in client.get(
         f'/ideas/{idea_id}/assessment'
     ).text
@@ -875,7 +882,7 @@ def test_v2_admin_consultant_dispatch_and_private_task_updates(sandbox):
     login('admin')
     page = client.get('/admin')
     assert page.status_code == 200
-    assert 'Consultant assignments' in page.text
+    assert 'Support agent assignments' in page.text
     assert 'Help centre content' in page.text
     assert 'Help &amp; FAQs' not in page.text
 
@@ -1140,7 +1147,7 @@ def test_staff_dashboards_follow_live_review_and_decision(sandbox):
 
     login('adjudicator')
     comparison = client.get('/dashboard').text
-    assert '6.50' in comparison and '3.00 point spread' in comparison
+    assert '3.25' in comparison and '1.50 / 5 spread' in comparison
     assert 'Impact vs feasibility' in comparison and 'data-plot-x' in comparison
     export = client.get('/dashboard/scores.csv')
     assert export.status_code == 200 and STEP1['title'] in export.text and '6.5,Yes' in export.text
@@ -1154,12 +1161,13 @@ def test_staff_dashboards_follow_live_review_and_decision(sandbox):
 def test_super_admin_oversight_and_operations(sandbox):
     client, _, login = sandbox
     login('admin')
-    assert 'Access and oversight' not in client.get('/dashboard').text
+    assert 'System control centre' not in client.get('/dashboard').text
     with SessionLocal() as db:
         admin = db.scalar(select(User).where(User.role == 'admin'))
         admin.is_super_admin = True
         db.commit()
-    assert 'Access and oversight' in client.get('/dashboard').text
-    assert 'Innovation operations' in client.get('/dashboard?view=operations').text
-    assert 'Ideas needing attention' in client.get('/dashboard?focus=assign').text
+    assert 'System control centre' in client.get('/dashboard').text
+    assert 'System control centre' in client.get('/dashboard?view=operations').text
+    assert 'System control centre' in client.get('/dashboard?focus=assign').text
+    assert client.get('/reports').status_code == 403
     assert client.get('/admin?account_role=evaluator').status_code == 200

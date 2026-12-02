@@ -1,25 +1,17 @@
 {% extends 'app_base.html' %}
-{% from 'staff_macros.html' import heading, stats %}
-{% block title %}Super administrator overview — CEDA Innovate{% endblock %}
+{% from 'staff_macros.html' import heading,stats %}
+{% block title %}System control — CEDA Innovate{% endblock %}
 {% block workspace_content %}
-<div class="staff-dashboard">
-  {% call heading('WORKSPACE / SUPER ADMINISTRATION', 'Access and oversight', 'Manage staff roles, review account access and follow changes across the portal.') %}
-    <a class="outline-btn" href="/dashboard?view=operations">Innovation operations</a>
-    <a class="btn" href="/admin#accounts">Manage accounts</a>
-  {% endcall %}
-  {{stats(metrics)}}
-  <div class="staff-grid">
-    <section class="white-card"><h2>People and permissions</h2>
-      <p class="muted">Choose a role to review its accounts and manage permissions.</p>
-      {% for role, count in roles %}
-      <div class="staff-case"><a href="/admin?account_role={{role}}#accounts">{{role_names.get(role, role)}}</a><strong>{{count}}</strong></div>
-      {% endfor %}
-    </section>
-    <section class="white-card"><div class="staff-card-title"><h2>Recent account changes</h2><a href="/admin/audit">Full audit trail</a></div>
-      {% for change in changes %}
-      <div class="staff-case"><div><strong>{{change.action|replace('user.', '')|replace('_',' ')|capitalize}}</strong><small class="table-subtitle">Account #{{change.entity_id}} · {{change.created_at.strftime('%d %b %Y · %H:%M')}} UTC</small></div></div>
-      {% else %}<p class="staff-empty">No account changes recorded yet.</p>{% endfor %}
-    </section>
-  </div>
+<div class="staff-dashboard system-console">
+ {% call heading('SYSTEM / ACCESS & SECURITY','System control centre','Super administrators manage account access, audit evidence and platform health — not applications or adjudication.') %}<a href="/admin#accounts" class="btn">Manage accounts</a><a href="/admin/audit" class="outline-btn">Audit trail</a>{% endcall %}
+ {{stats(metrics)}}
+ <div class="system-banner"><div><small>SECURITY OPERATIONS</small><h2>Access, governance and accountability.</h2><p>Inspect user permissions, investigate changes and verify configuration. Business decisions remain with administrators, evaluators and adjudicators.</p></div><a class="btn" href="/admin/system">View system health →</a></div>
+ <div class="staff-grid staff-grid-wide">
+  <section class="white-card"><div class="staff-card-title"><h2>Roles and account administration</h2><a href="/admin#accounts">Open account manager</a></div><p class="muted">Current account distribution, including inactive accounts.</p>
+  {% for role,count in roles %}<div class="staff-case"><a href="/admin?account_role={{role}}#accounts">{{role_names.get(role,role)}}</a><strong>{{count}}</strong></div>{% endfor %}</section>
+  <div><section class="white-card"><h2>System management</h2><p class="muted">Operational checks show actual configuration state, never secrets.</p><div class="system-health-list">{% for label,status in health %}<div><span>{{label}}</span><strong class="staff-chip {{'good' if status=='Configured' else 'warning'}}">{{status}}</strong></div>{% endfor %}</div><a class="outline-btn" href="/admin/system">Inspect configuration</a></section>
+  <section class="white-card"><h2>Access policy</h2><p class="muted">Super admin: users, roles, account state, audit records and system settings only. Application evaluation and adjudication are blocked.</p></section></div>
+ </div>
+ <section class="white-card"><div class="staff-card-title"><h2>Recent account events</h2><a href="/admin/audit">View complete audit log</a></div><div class="table-scroll"><table><thead><tr><th>Event</th><th>Account</th><th>Recorded UTC</th></tr></thead><tbody>{% for change in changes %}<tr><td>{{change.action}}</td><td>#{{change.entity_id or '—'}}</td><td>{{change.created_at.strftime('%d %b %Y · %H:%M')}}</td></tr>{% else %}<tr><td colspan="3">No account changes yet.</td></tr>{% endfor %}</tbody></table></div></section>
 </div>
 {% endblock %}

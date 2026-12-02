@@ -3,6 +3,8 @@
 All tests use the disposable SQLite fixture from test_complete_workflow and
 never connect to the user's MySQL Workbench/Server installation.
 """
+import re
+from pathlib import Path
 from sqlalchemy import select
 from test_complete_workflow import sandbox, new_draft, submit, STEP1, PASSWORD
 from app.database import SessionLocal
@@ -182,8 +184,8 @@ def test_landing_restores_original_photo_free_layout_and_account_manager(sandbox
         assert client.get(f'/static/img/{name}.webp').status_code==404
     login('admin')
     page=client.get('/admin').text
-    assert 'account-search' in page and 'account-dialog' in page
-    assert 'People &amp; permissions' in page
+    assert 'account-search' not in page and 'account-dialog' not in page
+    assert 'Support agents' in page
     assert 'Review your submission' not in page
 
 

@@ -1,0 +1,5 @@
+{% extends 'app_base.html' %}{% block title %}System management — CEDA Innovate{% endblock %}{% block workspace_content %}
+<div class="staff-dashboard system-console"><div class="page-intro"><div><small>SYSTEM / DIAGNOSTICS</small><h1>Platform configuration</h1><p class="muted">Read-only operational checks. No passwords, connection strings, API tokens or applicant data are exposed.</p></div><a href="/dashboard" class="outline-btn">Back to system overview</a></div>
+<div class="staff-grid"><section class="white-card"><h2>Deployment status</h2><div class="system-health-list">{% for label,value in system_info %}<div><span>{{label}}</span><strong>{{value}}</strong></div>{% endfor %}</div></section>
+<section class="white-card"><h2>Access &amp; continuity</h2><p>Authentication and audit records are persisted in the configured database. New data is never seeded into an existing local database by this page.</p><p class="muted">For backups, review your cloud provider's managed database backup and recovery settings. Local SQLite backups must be handled privately.</p><a class="outline-btn" href="/admin/audit">View audit events</a></section></div></div>
+{% endblock %}

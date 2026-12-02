@@ -1,25 +1,30 @@
 
-import os, hashlib, hmac, secrets, re, csv, io, uuid, logging, zipfile
+import os, hashlib, hmac, secrets, re, csv, io, uuid, logging, zipfile, json
 from pathlib import Path
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from . import configure
+from .storage import ON_VERCEL, DATABASE_STORAGE, ROOT as UPLOAD_ROOT, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL, save_file, serve_file, delete_file
+from .production import base_url
 from fastapi import FastAPI, Request, Form, UploadFile, File, HTTPException, Depends
-from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, StreamingResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select, func, delete, text, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session as DbSession
 from .database import Base, engine, SessionLocal
-from .models import User, Session, Idea, Attachment, Assignment, Criterion, Score, Feedback, StatusEvent, Notification, Preference, Audit, Content, ChatRoom, ChatMessage, ChatNotice, RateLimit, EvaluationReview, IdeaClassification, Idea360Profile, IdeaJourney, PortalAsset, Idea360Answer, Idea360Snapshot, AgentTask, now
+from .models import User, Session, Idea, Attachment, Assignment, Criterion, Score, Feedback, StatusEvent, Notification, Preference, Audit, Content, ChatRoom, ChatMessage, ChatNotice, RateLimit, EvaluationReview, IdeaClassification, Idea360Profile, IdeaJourney, PortalAsset, Idea360Answer, Idea360Snapshot, AgentTask, AuthToken, now
 from .security import hash_password, verify_password, validate_password, digest_token, create_token, consume_token, new_session, audit
 from .services import notify, move_idea, send_email, consultant_hours, ALLOWED
 from .idea360_adviser import advice_for
-from .storage import ON_VERCEL, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL, save_file, serve_file, delete_file
+from .dashboard_data import applicant_dashboard
 from .staff_dashboards import STAGES as STAFF_STAGES, admin_overview, evaluator_overview, adjudicator_overview, stage_start, status_events
 
 ROOT = Path(__file__).resolve().parent
+# Backward-compatible local path for installers and existing test helpers.
+# Cloud deployments use app.storage and never write here.
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -29,13 +34,14 @@ async def lifespan(app):
 
 app = FastAPI(
     title='CEDA Innovate',
-    version='3.0.0',
+    version='3.1.0',
     lifespan=lifespan,
     docs_url='/api/docs' if os.getenv('ENABLE_DOCS', 'false') == 'true' else None,
     redoc_url=None
 )
 app.mount('/static', StaticFiles(directory=ROOT / 'static'), name='static')
 templates = Jinja2Templates(directory=ROOT / 'templates')
+templates.env.globals['consultant_is_open'] = consultant_hours
 templates.env.globals['max_document_label'] = MAX_DOCUMENT_LABEL
 
 ROLE_NAMES = {
@@ -43,7 +49,7 @@ ROLE_NAMES = {
     'evaluator': 'Evaluator',
     'adjudicator': 'Adjudicator',
     'admin': 'Administrator',
-    'agent': 'Consultant'
+    'agent': 'Support agent'
 }
 IDEA_AREAS = {
     'digital': 'Digital transformation',
@@ -55,17 +61,16 @@ IDEA_AREAS = {
 }
 
 def broadcast(db, role, text, link='/dashboard'):
-    for recipient in db.scalars(select(User).where(User.role == role, User.is_active.is_(True))):
+    for recipient in db.scalars(select(User).where(User.role == role, User.is_active.is_(True), User.is_super_admin.is_(False))):
         notify(db, recipient.id, text, link)
 
 def can_access_idea(db, user, idea):
     if user.role == 'submitter':
         return idea.owner_id == user.id
     if user.role == 'evaluator':
-        return bool(db.scalar(select(Assignment.id).where(
-            Assignment.idea_id == idea.id,
-            Assignment.evaluator_id == user.id
-        )))
+        # Evaluators may inspect any submitted idea, but scored reviews and
+        # clarification requests are separately protected by assigned().
+        return idea.status != 'draft' 
     if user.role == 'adjudicator':
         return idea.status in ('review_complete', 'approved', 'awarded', 'rejected')
     return user.role == 'admin' and idea.status != 'draft'
@@ -149,6 +154,13 @@ def need_user(request, db, roles=None):
         raise HTTPException(401, 'Sign in required')
     if u.force_password_change and request.url.path not in ('/account/password', '/logout'):
         raise HTTPException(403, 'Password change required')
+    path = request.url.path
+    account_route = path.startswith(('/admin/users/', '/admin/applicants/'))
+    if u.is_super_admin and not (path in ('/admin', '/admin/agents', '/admin/audit', '/admin/system', '/dashboard', '/logout', '/api/v1/me', '/api/v1/session/touch') or
+            account_route or path.startswith(('/account/', '/notifications', '/api/v1/notifications'))):
+        raise HTTPException(403, 'System administrators manage accounts and audits')
+    if u.role == 'admin' and not u.is_super_admin and (path.startswith('/admin/users/') or path in ('/admin/applicants/invite','/admin/audit')):
+        raise HTTPException(403, 'Account access requires a system administrator')
     if roles and u.role not in roles:
         raise HTTPException(403, 'Permission denied')
     return u
@@ -239,6 +251,8 @@ async def headers(request, call_next):
         'Content-Security-Policy': "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
     }.items():
         response.headers[k] = v
+    if os.getenv('APP_ENV') == 'production':
+        response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
     return response
 
 _error_log = logging.getLogger('ceda.errors')
@@ -246,8 +260,8 @@ if not _error_log.handlers:
     _error_log.setLevel(logging.ERROR)
     _log_dir = ROOT.parent / 'instance' / 'logs'
     try:
-        if ON_VERCEL:
-            raise OSError("Use platform logging")
+        if ON_VERCEL or os.getenv('APP_ENV') == 'production':
+            raise OSError('Cloud logs must go to stderr')
         _log_dir.mkdir(parents=True, exist_ok=True)
         _error_log.addHandler(logging.FileHandler(_log_dir / 'errors.log', encoding='utf-8'))
     except OSError:
@@ -285,7 +299,6 @@ def home(request: Request, db: DbSession = Depends(db_dep)):
 def register_page(request: Request):
     return render(request, 'register.html')
 
-# Password-based registration without mandatory email confirmation.
 @app.post('/register')
 def register(
     request: Request,
@@ -369,7 +382,7 @@ def resend_verify(request: Request, email: str = Form(...), db: DbSession = Depe
     if user and user.is_active and not user.verified:
         token = create_token(db, user.id, 'verify', 1440)
         url = (
-            os.getenv('APP_BASE_URL', 'http://127.0.0.1:8000').rstrip('/')
+            (base_url() or 'http://127.0.0.1:8000').rstrip('/')
             + '/verify?token=' + token
         )
         if send_email(
@@ -400,6 +413,13 @@ def login_page(request: Request):
     )
 
 # Restored missing POST login route.
+
+
+def login_otp_enabled() -> bool:
+    # Production defaults to verified email second factor, local demos can opt in.
+    default = 'false'
+    return os.getenv('LOGIN_OTP_ENABLED', default).strip().lower() == 'true'
+
 @app.post('/login')
 def login(
     request: Request,
@@ -424,6 +444,28 @@ def login(
     if not user.verified:
         raise HTTPException(403, 'Account activation is required before signing in.')
 
+    if login_otp_enabled():
+        # OTPs are not stored in plaintext. An unguessable challenge cookie
+        # binds the code to this browser and a short expiration window.
+        challenge = secrets.token_urlsafe(32)
+        code = f'{secrets.randbelow(1000000):06d}'
+        db.add(AuthToken(user_id=user.id, purpose='login_otp',
+                         token_hash=digest_token(challenge + ':' + code),
+                         expires_at=now() + timedelta(minutes=10)))
+        db.flush()
+        message = ('Your CEDA Innovate sign-in verification code is ' + code +
+                   '. It expires in 10 minutes. Never share this code. ' +
+                   'If you did not request it, ignore this email.')
+        if not send_email(user.email, 'CEDA Innovate - Sign-in verification', message):
+            db.rollback()
+            raise HTTPException(503, 'Sign-in verification email is unavailable. Please contact support.')
+        audit(db, user, 'account.login_otp_sent')
+        db.commit()
+        response = go('/login/verify')
+        response.set_cookie('ceda_pending_login', challenge, max_age=600, httponly=True,
+                            samesite='lax', secure=os.getenv('COOKIE_SECURE','false') == 'true')
+        return response
+
     token = new_session(db, user.id)
     audit(db, user, 'account.login')
     db.commit()
@@ -438,6 +480,41 @@ def login(
         max_age=SESSION_IDLE_MINUTES * 60
     )
     return response
+
+@app.get('/login/verify', response_class=HTMLResponse)
+def login_verify_page(request: Request):
+    if not request.cookies.get('ceda_pending_login'):
+        return go('/login')
+    return render(request, 'login_otp.html', error=None)
+
+
+@app.post('/login/verify')
+def login_verify_post(request: Request, code: str = Form(...), db: DbSession = Depends(db_dep)):
+    csrf(request)
+    challenge = request.cookies.get('ceda_pending_login', '')
+    rate(db, 'otp:' + client_addr(request), 6, 10)
+    if not (len(challenge) >= 36 and re.fullmatch(r'[0-9]{6}', code)):
+        raise HTTPException(401, 'Invalid or expired verification code')
+    record = db.scalar(select(AuthToken).where(
+        AuthToken.token_hash == digest_token(challenge + ':' + code),
+        AuthToken.purpose == 'login_otp', AuthToken.used_at.is_(None),
+        AuthToken.expires_at > now()))
+    if record is None:
+        raise HTTPException(401, 'Invalid or expired verification code')
+    user = db.get(User, record.user_id)
+    if user is None or not user.verified or not user.is_active:
+        raise HTTPException(403, 'Account is not available')
+    record.used_at = now()
+    token = new_session(db, user.id)
+    audit(db, user, 'account.login_verified')
+    db.commit()
+    response = go('/account/password' if user.force_password_change else '/dashboard')
+    response.delete_cookie('ceda_pending_login')
+    response.set_cookie('ceda_session', token, httponly=True,
+                        samesite='lax', secure=os.getenv('COOKIE_SECURE','false') == 'true',
+                        max_age=SESSION_IDLE_MINUTES*60)
+    return response
+
 
 @app.post('/logout')
 def logout(request: Request, db: DbSession = Depends(db_dep)):
@@ -461,14 +538,19 @@ def forgot(request: Request, email: str = Form(...), db: DbSession = Depends(db_
     csrf(request)
     rate(db, 'forgot:' + client_addr(request), 6, 30)
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
-    if user and user.is_active:
+    if user and user.is_active and user.verified:
         token = create_token(db, user.id, 'reset', 30)
-        db.commit()
-        send_email(
+        delivered = send_email(
             user.email,
             'CEDA Innovate password reset',
-            os.getenv('APP_BASE_URL', 'http://127.0.0.1:8000') + '/reset?token=' + token
+            'Reset your password using this link (expires in 30 minutes):\n' +
+            (base_url() or 'http://127.0.0.1:8000').rstrip('/') + '/reset?token=' + token
         )
+        if delivered:
+            audit(db, user, 'account.reset_requested', 'user', user.id)
+            db.commit()
+        else:
+            db.rollback()
     return render(
         request,
         'message.html',
@@ -549,15 +631,11 @@ def dashboard(request: Request, db: DbSession = Depends(db_dep)):
             select(Idea).where(Idea.owner_id == user.id)
             .order_by(Idea.created_at.desc())
         ))
-        counts = {
-            k: sum(1 for i in ideas if i.status == k)
-            for k in ('draft', 'under_review', 'feedback_requested', 'approved')
-        }
+        selected = request.query_params.get('idea', '')
         return render(
             request, 'dashboard.html', user=user, ideas=ideas,
-            recent=ideas[0] if ideas else None,
-            notifications=notifications, counts=counts,
-            prefs=db.get(Preference, user.id)
+            notifications=notifications, prefs=db.get(Preference, user.id),
+            **applicant_dashboard(db, user, ideas, int(selected) if selected.isdigit() else None)
         )
     if user.role == 'evaluator':
         return render(request, 'evaluator_dashboard.html', user=user,
@@ -565,14 +643,18 @@ def dashboard(request: Request, db: DbSession = Depends(db_dep)):
     if user.role == 'adjudicator':
         return render(request, 'adjudicator_dashboard.html', user=user,
                       **adjudicator_overview(db))
-    if user.role == 'admin' and user.is_super_admin and request.query_params.get('view') != 'operations' and 'focus' not in request.query_params:
+    if user.role == 'admin' and user.is_super_admin:
         roles = db.execute(select(User.role, func.count(User.id)).group_by(User.role).order_by(User.role)).all()
         disabled = db.scalar(select(func.count(User.id)).where(User.is_active.is_(False)))
         privileged = db.scalar(select(func.count(User.id)).where(User.role == 'admin', User.is_super_admin.is_(True)))
         changes = list(db.scalars(select(Audit).where(Audit.entity_type == 'user')
                                   .order_by(Audit.id.desc()).limit(8)))
+        health = [('Database connection', 'Configured'),
+                  ('Private file storage', 'Configured' if DATABASE_STORAGE or os.getenv('APP_ENV','local') == 'local' else 'Review'),
+                  ('Sign-in email verification', 'Configured' if login_otp_enabled() else 'Review'),
+                  ('Email transport', 'Configured' if os.getenv('MAIL_PROVIDER','auto').lower() in ('smtp','resend','brevo','local') else 'Review')]
         return render(request, 'super_admin_dashboard.html', user=user, roles=roles,
-                      role_names=ROLE_NAMES, changes=changes,
+                      role_names=ROLE_NAMES, changes=changes, health=health,
                       metrics=[('Registered accounts', sum(n for _, n in roles), 'All portal roles'),
                                ('Super administrators', privileged, 'Accounts with elevated permissions'),
                                ('Disabled accounts', disabled, 'Sign-in disabled')])
@@ -657,6 +739,34 @@ def csv_cell(value: str):
     return value
 
 
+@app.get('/ideas/library', response_class=HTMLResponse)
+def idea_library(request: Request, q: str = '', state: str = 'all', page: int = 1,
+                 db: DbSession = Depends(db_dep)):
+    user = need_user(request, db, ('admin', 'evaluator'))
+    if user.is_super_admin:
+        raise HTTPException(403, 'Account administrators do not inspect proposals')
+    statuses = ['submitted','under_review','feedback_requested','resubmitted',
+                'review_complete','approved','rejected','awarded']
+    if state not in statuses and state != 'all':
+        raise HTTPException(422, 'Unknown status')
+    query = select(Idea).where(Idea.status != 'draft')
+    q = q.strip()[:100]
+    if q:
+        safe = '%' + q.replace('\\','\\\\').replace('%','\\%').replace('_','\\_') + '%'
+        user_match = select(User.id).where(or_(User.first_name.ilike(safe, escape='\\'),
+                                  User.last_name.ilike(safe, escape='\\'),
+                                  User.email.ilike(safe, escape='\\')))
+        query = query.where(or_(Idea.title.ilike(safe, escape='\\'),
+                                Idea.reference.ilike(safe, escape='\\'),
+                                Idea.owner_id.in_(user_match)))
+    if state != 'all': query = query.where(Idea.status == state)
+    page = max(1,min(100000, page)); size=30
+    count=db.scalar(select(func.count()).select_from(query.subquery())) or 0
+    ideas=list(db.scalars(query.order_by(Idea.id.desc()).offset((page-1)*size).limit(size)))
+    return render(request,'idea_library.html',user=user,q=q,state=state,
+                  statuses=statuses,total=count,page=page,ideas=ideas,more=page*size<count)
+
+
 @app.get('/ideas/new')
 def legacy_start_link():
     return go('/intake/new')
@@ -703,11 +813,14 @@ def idea_detail(request: Request, idea_id: int, db: DbSession = Depends(db_dep))
     return render(
         request, 'idea_detail.html',
         user=u, idea=idea, messages=messages, events=events,
+        feedback_authors={person.id: f'{person.first_name} {person.last_name}' for person in
+                          db.scalars(select(User).where(User.id.in_({message.author_id for message in messages})))},
         criteria=criteria, scores=scores, score_map=score_map,
         assignments=assignments, evaluators=evaluators,
         allowed=ALLOWED.get(idea.status, set()),
         consultant_open=consultant_hours(), reviews=reviews,
-        my_review=my_review, classification=classification
+        my_review=my_review, classification=classification,
+        evaluator_is_assigned=(assigned(db, idea.id, u.id) if u.role=='evaluator' else False)
     )
 
 @app.post('/ideas/{idea_id}/resubmit')
@@ -776,7 +889,7 @@ def feedback(request: Request, idea_id: int, message: str = Form(...), db: DbSes
     if not idea:
         raise HTTPException(404)
     if u.role == 'submitter':
-        if idea.owner_id != u.id or idea.status not in ('feedback_requested', 'resubmitted'):
+        if idea.owner_id != u.id or idea.status not in ('feedback_requested', 'resubmitted','review_complete','approved','awarded','rejected'):
             raise HTTPException(403)
     elif u.role == 'evaluator':
         if idea.status != 'under_review' or not assigned(db, idea_id, u.id):
@@ -786,13 +899,15 @@ def feedback(request: Request, idea_id: int, message: str = Form(...), db: DbSes
             EvaluationReview.evaluator_id == u.id
         )):
             raise HTTPException(409, 'Review was already submitted')
-    else:
+    elif u.role != 'admin' or idea.status not in ('review_complete','approved','awarded','rejected'):
         raise HTTPException(403)
     if not 2 <= len(message.strip()) <= 5000:
         raise HTTPException(422)
     db.add(Feedback(idea_id=idea_id, author_id=u.id, message=message.strip()))
     if u.id != idea.owner_id:
         notify(db, idea.owner_id, 'New feedback on ' + idea.reference, f'/ideas/{idea.id}')
+    elif idea.status in ('review_complete','approved','awarded','rejected'):
+        broadcast(db, 'admin', 'Applicant follow-up on ' + idea.reference, f'/ideas/{idea.id}')
     audit(db, u, 'idea.feedback', 'idea', idea_id)
     db.commit()
     return go(f'/ideas/{idea.id}')
@@ -804,7 +919,9 @@ def status(
     db: DbSession = Depends(db_dep)
 ):
     csrf(request)
-    u = need_user(request, db, ('adjudicator',))
+    u = need_user(request, db, ('admin', 'adjudicator'))
+    if u.role == 'admin' and new_status != 'approved':
+        raise HTTPException(403, 'Only adjudicators record awards and rejections')
     idea = db.scalar(select(Idea).where(Idea.id == idea_id).with_for_update())
     if not idea or not can_access_idea(db, u, idea):
         raise HTTPException(404)
@@ -826,7 +943,7 @@ def status(
         broadcast(db, 'admin', f'{idea.reference} has been approved.', f'/ideas/{idea.id}')
     audit(db, u, 'idea.decision', 'idea', idea_id, new_status)
     db.commit()
-    return go(f'/ideas/{idea.id}')
+    return go(f'/ideas/{idea.id}?decision={new_status}')
 
 @app.post('/ideas/{idea_id}/assign')
 def assign(request: Request, idea_id: int, evaluator_id: int = Form(...), db: DbSession = Depends(db_dep)):
@@ -1047,9 +1164,11 @@ def api_ideas(request: Request, db: DbSession = Depends(db_dep)):
     if u.role == 'submitter':
         ideas = list(db.scalars(select(Idea).where(Idea.owner_id == u.id)))
     elif u.role == 'evaluator':
+        # Read-only review library includes all submitted proposals; scoring remains
+        # restricted to explicit assignments by the protected scoring endpoints.
         ideas = list(db.scalars(
-            select(Idea).join(Assignment, Assignment.idea_id == Idea.id)
-            .where(Assignment.evaluator_id == u.id)
+            select(Idea).where(Idea.status != 'draft')
+            .order_by(Idea.id.desc()).limit(200)
         ))
     elif u.role == 'adjudicator':
         ideas = list(db.scalars(
@@ -1108,6 +1227,7 @@ def preferences(
     request: Request,
     email_updates: str = Form(''),
     sms_updates: str = Form(''),
+    return_to: str = Form('dashboard'),
     db: DbSession = Depends(db_dep)
 ):
     csrf(request)
@@ -1117,10 +1237,18 @@ def preferences(
         rec = Preference(user_id=u.id)
         db.add(rec)
     rec.email_updates = email_updates == 'on'
-    rec.sms_updates = sms_updates == 'on'
+    # SMS requires a separately configured gateway; don't advertise nonexistent delivery.
+    rec.sms_updates = False
     audit(db, u, 'preference.update')
     db.commit()
-    return go('/dashboard')
+    return go('/alerts?updated=1' if return_to == 'alerts' else '/dashboard')
+
+@app.get('/alerts', response_class=HTMLResponse)
+def alerts_settings(request: Request, db: DbSession = Depends(db_dep)):
+    user = need_user(request, db)
+    preference = db.get(Preference, user.id)
+    return render(request, 'alerts.html', user=user, prefs=preference,
+                  updated=request.query_params.get('updated') == '1')
 
 @app.get('/notifications', response_class=HTMLResponse)
 def notifications_page(request: Request, db: DbSession = Depends(db_dep)):
@@ -1205,7 +1333,10 @@ def faq(request: Request, db: DbSession = Depends(db_dep)):
     ))
     return render(
         request, 'faq.html',
-        items=items, assets=assets, contacts=contacts
+        items=items, assets=assets, contacts=contacts,
+        application_items=list(db.scalars(select(Content).where(
+            Content.kind == 'application', Content.published.is_(True)
+        ).order_by(Content.id.desc())))
     )
 
 @app.post('/admin/help/articles')
@@ -1255,6 +1386,125 @@ def delete_help_article(
     db.commit()
     return go('/admin#help-content')
 
+@app.post('/admin/application-content')
+def save_application_content(
+    request: Request, title: str = Form(...), body: str = Form(...),
+    article_id: int = Form(0), db: DbSession = Depends(db_dep)
+):
+    """Administrator-owned editable application instructions and required document rules."""
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    rate(db, 'application-content:' + str(actor.id), 25, 60)
+    title, body = title.strip(), body.strip()
+    if not 5 <= len(title) <= 200 or not 10 <= len(body) <= 4000:
+        raise HTTPException(422, 'A title (5–200) and description (10–4000) are required.')
+    if article_id:
+        item = db.get(Content, article_id)
+        if not item or item.kind != 'application':
+            raise HTTPException(404)
+        item.title, item.body, item.published = title, body, True
+        action = 'portal.application_content_update'
+    else:
+        item = Content(kind='application', title=title, body=body, published=True)
+        db.add(item)
+        db.flush()
+        action = 'portal.application_content_create'
+    audit(db, actor, action, 'content', item.id)
+    db.commit()
+    return go('/admin#application-content')
+
+@app.post('/admin/application-content/{article_id}/delete')
+def unpublish_application_content(
+    request: Request, article_id: int, db: DbSession = Depends(db_dep)
+):
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    item = db.get(Content, article_id)
+    if not item or item.kind != 'application':
+        raise HTTPException(404)
+    item.published = False
+    audit(db, actor, 'portal.application_content_unpublish', 'content', item.id)
+    db.commit()
+    return go('/admin#application-content')
+
+@app.post('/admin/application-fields')
+def save_application_field(
+    request: Request, label: str = Form(...), hint: str = Form(''),
+    required: str = Form(''), field_id: int = Form(0),
+    db: DbSession = Depends(db_dep)
+):
+    """Manage custom paragraph questions without changing fixed Idea 360 stages."""
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    label, hint = label.strip(), hint.strip()
+    if not 5 <= len(label) <= 150 or len(hint) > 500:
+        raise HTTPException(422, 'Question label must be 5–150 characters; guidance up to 500 characters.')
+    settings = json.dumps({'hint': hint, 'required': required == 'yes'})
+    if field_id:
+        field = db.get(Content, field_id)
+        if not field or field.kind != 'application_field':
+            raise HTTPException(404)
+        field.title, field.body, field.published = label, settings, True
+        event = 'portal.application_field_update'
+    else:
+        field = Content(kind='application_field', title=label, body=settings, published=True)
+        db.add(field)
+        db.flush()
+        event = 'portal.application_field_create'
+    audit(db, actor, event, 'content', field.id)
+    db.commit()
+    return go('/admin#application-fields')
+
+@app.post('/admin/application-fields/{field_id}/delete')
+def unpublish_application_field(request: Request, field_id: int, db: DbSession = Depends(db_dep)):
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    field = db.get(Content, field_id)
+    if not field or field.kind != 'application_field':
+        raise HTTPException(404)
+    field.published = False
+    audit(db, actor, 'portal.application_field_unpublish', 'content', field.id)
+    db.commit()
+    return go('/admin#application-fields')
+
+@app.get('/admin/agents', response_class=HTMLResponse)
+def super_admin_agents(request: Request, db: DbSession = Depends(db_dep)):
+    """Read-only consultant directory for super administrators.
+
+    Account role/status edits stay on the existing audited /admin endpoints.
+    """
+    actor = need_user(request, db, ('admin',))
+    if not actor.is_super_admin:
+        raise HTTPException(403, 'Account directory requires a super administrator')
+    agents = list(db.scalars(
+        select(User).where(User.role == 'agent').order_by(User.first_name, User.last_name, User.id)
+    ))
+    return render(request, 'super_admin_agents.html', user=actor, agents=agents,
+                  active_agents=sum(bool(agent.is_active) for agent in agents),
+                  verified_agents=sum(bool(agent.verified) for agent in agents))
+
+@app.get('/admin/system', response_class=HTMLResponse)
+def system_management(request: Request, db: DbSession = Depends(db_dep)):
+    u = need_user(request, db, ('admin',))
+    if not u.is_super_admin: raise HTTPException(403)
+    # Return only non-sensitive configuration indicators, never secret values.
+    from .database import DATABASE_URL
+    backend = 'SQLite (local)' if DATABASE_URL.startswith('sqlite') else ('PostgreSQL (Neon)' if DATABASE_URL.startswith('postgresql') else 'MySQL (server)')
+    db.scalar(select(func.count(User.id))) # healthy DB read
+    provider=os.getenv('MAIL_PROVIDER','auto').lower()
+    has_mail=(provider == 'resend' and bool(os.getenv('RESEND_API_KEY')) or
+              provider == 'brevo' and bool(os.getenv('BREVO_API_KEY')) or
+              provider in ('auto','smtp') and bool(os.getenv('SMTP_HOST')) or
+              os.getenv('APP_ENV','local') == 'local' and provider in ('local','auto'))
+    info=[('Environment',os.getenv('APP_ENV','local')),
+          ('Database engine',backend),('Email provider',provider),
+          ('Email delivery readiness','Configured' if has_mail else 'Needs setup'),
+          ('Login email OTP','Enabled' if login_otp_enabled() else 'Disabled (demo mode)'),
+          ('Attachment storage','Database' if DATABASE_STORAGE else 'Local files'),
+          ('Secure cookies','Enabled' if os.getenv('COOKIE_SECURE','false')=='true' else 'Local HTTP mode')]
+    return render(request,'super_admin_system.html',user=u,system_info=info)
+
+
 @app.get('/admin', response_class=HTMLResponse)
 def admin(
     request: Request, db: DbSession = Depends(db_dep),
@@ -1301,6 +1551,16 @@ def admin(
         assets=list(db.scalars(
             select(PortalAsset).order_by(PortalAsset.id.desc())
         )),
+        application_items=list(db.scalars(select(Content).where(
+            Content.kind == 'application', Content.published.is_(True)
+        ).order_by(Content.id.desc()))),
+        application_fields=[{
+            'id': row.id, 'label': row.title,
+            'hint': json.loads(row.body).get('hint', ''),
+            'required': json.loads(row.body).get('required', False)
+        } for row in db.scalars(select(Content).where(
+            Content.kind == 'application_field', Content.published.is_(True)
+        ).order_by(Content.id))],
         help_articles=list(db.scalars(
             select(Content).where(
                 Content.kind.in_(('faq', 'regulator')),
@@ -1385,6 +1645,25 @@ def admin_account_state(
     db.commit()
     return go('/admin')
 
+@app.post('/admin/users/{user_id}/remove')
+def remove_account(request: Request, user_id: int, confirm: str = Form(...), db: DbSession = Depends(db_dep)):
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    target = db.scalar(select(User).where(User.id == user_id).with_for_update())
+    if not target or target.is_super_admin or target.is_active or confirm != 'REMOVE':
+        raise HTTPException(409, 'Disable an eligible account and confirm removal first')
+    for table in Base.metadata.tables.values():
+        for fk in table.foreign_keys:
+            if fk.target_fullname == 'users.id' and table not in (Session.__table__, Preference.__table__, AuthToken.__table__):
+                if db.scalar(select(func.count()).select_from(table).where(fk.parent == user_id)):
+                    raise HTTPException(409, 'This account has linked records and must remain disabled')
+    for model in (Session, Preference, AuthToken):
+        db.execute(delete(model).where(model.user_id == user_id))
+    db.delete(target)
+    audit(db, actor, 'user.remove', 'user', user_id)
+    db.commit()
+    return go('/admin#accounts')
+
 @app.post('/admin/assets')
 async def admin_asset_upload(
     request: Request, title: str = Form(...),
@@ -1411,6 +1690,52 @@ async def admin_asset_upload(
     ))
     audit(db, user, 'portal.asset_upload')
     db.commit()
+    return go('/admin#documents')
+
+@app.post('/admin/assets/{asset_id}/update')
+async def admin_asset_update(
+    request: Request, asset_id: int, title: str = Form(...),
+    file: UploadFile | None = File(None), db: DbSession = Depends(db_dep)
+):
+    """Update or replace an application PDF; preserve its stable public link."""
+    csrf(request)
+    actor = need_user(request, db, ('admin',))
+    asset = db.get(PortalAsset, asset_id)
+    if not asset:
+        raise HTTPException(404)
+    title = title.strip()
+    if not 3 <= len(title) <= 150:
+        raise HTTPException(422, 'Enter a document title')
+    if file is not None and file.filename:
+        if Path(file.filename).suffix.lower() != '.pdf':
+            raise HTTPException(415, 'Only PDF application documents are supported')
+        payload = await file.read(MAX_DOCUMENT_BYTES + 1)
+        if len(payload) > MAX_DOCUMENT_BYTES:
+            raise HTTPException(413, f'Maximum file size is {MAX_DOCUMENT_LABEL}')
+        if not payload.startswith(b'%PDF-'):
+            raise HTTPException(415, 'Invalid PDF file')
+        new_key = uuid.uuid4().hex + '.pdf'
+        save_file(db, new_key, payload)
+        old_key = asset.storage_key
+        asset.storage_key = new_key
+        asset.filename = Path(file.filename).name[:255]
+        asset.byte_size = len(payload)
+    else:
+        old_key = None
+    asset.title = title
+    audit(db, actor, 'portal.asset_update', 'asset', asset.id,
+          'File replaced' if old_key else 'Title updated')
+    if old_key and DATABASE_STORAGE:
+        delete_file(db, old_key)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback()
+        if old_key and not DATABASE_STORAGE:
+            delete_file(db, new_key)
+        raise
+    if old_key and not DATABASE_STORAGE:
+        delete_file(db, old_key)
     return go('/admin#documents')
 
 @app.get('/resources/{asset_id}')
@@ -1544,6 +1869,68 @@ def criteria_edit(
     db.commit()
     return go('/admin')
 
+def chat_analytics(db):
+    """Chat reporting: status counts, unique applicants, response minutes, agent workload."""
+    rooms = list(db.scalars(select(ChatRoom)))
+    statuses = {status: sum(r.state == status for r in rooms)
+                for status in ('waiting', 'active', 'open', 'closed')}
+    agent_counts = {}
+    for room in rooms:
+        if room.agent_id is not None:
+            agent_counts[room.agent_id] = agent_counts.get(room.agent_id, 0) + 1
+    response_minutes = []
+    for room in rooms:
+        messages = list(db.scalars(select(ChatMessage).where(
+            ChatMessage.room_id == room.id).order_by(ChatMessage.created_at, ChatMessage.id)
+        ))
+        first_agent = next((m for m in messages if room.agent_id and m.sender_id == room.agent_id), None)
+        if first_agent:
+            response_minutes.append(max(0, (first_agent.created_at - room.created_at).total_seconds() / 60))
+    return {
+        'total': len(rooms), 'waiting': statuses['waiting'],
+        'active': statuses['active'] + statuses['open'], 'closed': statuses['closed'],
+        'unique_applicants': len({room.user_id for room in rooms}),
+        'avg_first_response_min': round(sum(response_minutes) / len(response_minutes), 1) if response_minutes else None,
+        'agent_workloads': sorted(agent_counts.items()),
+        'responded': len(response_minutes),
+    }
+
+@app.get('/reports/chat.csv')
+def export_chat_analytics(request: Request, db: DbSession = Depends(db_dep)):
+    user = need_user(request, db, ('admin',))
+    sio = io.StringIO()
+    writer = csv.writer(sio)
+    writer.writerow(['Conversation', 'Status', 'Created (UTC)', 'First agent response (minutes)', 'Agent assigned'])
+    for room in db.scalars(select(ChatRoom).order_by(ChatRoom.id)):
+        first = db.scalar(select(ChatMessage).where(
+            ChatMessage.room_id == room.id, ChatMessage.sender_id == room.agent_id
+        ).order_by(ChatMessage.created_at).limit(1)) if room.agent_id else None
+        delta = round((first.created_at - room.created_at).total_seconds() / 60, 1) if first else ''
+        writer.writerow([room.id, room.state, room.created_at.isoformat(), delta, room.agent_id or ''])
+    audit(db, user, 'report.chat_export')
+    db.commit()
+    return StreamingResponse(iter([sio.getvalue()]), media_type='text/csv',
+        headers={'Content-Disposition': 'attachment; filename="ceda_chat_analytics.csv"'})
+
+@app.post('/admin/criteria/{criterion_id}/toggle')
+def toggle_criterion(request: Request, criterion_id: int, db: DbSession = Depends(db_dep)):
+    csrf(request)
+    admin_user = need_user(request, db, ('admin',))
+    if db.scalar(select(Idea.id).where(
+        Idea.status.in_(('under_review', 'review_complete'))).limit(1)):
+        raise HTTPException(409, 'Do not change scoring criteria while evaluations or adjudication are pending')
+    criterion = db.get(Criterion, criterion_id)
+    if not criterion:
+        raise HTTPException(404)
+    if criterion.is_active and (db.scalar(select(func.count()).select_from(Criterion).where(
+        Criterion.is_active.is_(True))) or 0) <= 1:
+        raise HTTPException(409, 'At least one active scoring criterion is required')
+    criterion.is_active = not criterion.is_active
+    audit(db, admin_user, 'criterion.toggle', 'criterion', criterion.id,
+          'enabled' if criterion.is_active else 'disabled')
+    db.commit()
+    return go('/admin#evaluations')
+
 @app.get('/reports', response_class=HTMLResponse)
 def reports(request: Request, db: DbSession = Depends(db_dep)):
     u = need_user(request, db, ('admin', 'adjudicator'))
@@ -1576,7 +1963,8 @@ def reports(request: Request, db: DbSession = Depends(db_dep)):
     return render(
         request, 'reports.html', user=u, states=states,
         participants=count, average=round(avg or 0, 2),
-        chat_count=chat_count, avg_review_days=avg_review_days
+        chat_count=chat_count, avg_review_days=avg_review_days,
+        chat_metrics=chat_analytics(db)
     )
 
 @app.get('/reports/export.csv')
@@ -1679,6 +2067,7 @@ def chat_page(request: Request, db: DbSession = Depends(db_dep)):
     return render(
         request, 'chat.html',
         user=u, rooms=rooms, open_now=consultant_hours(),
+        chat_metrics=chat_analytics(db),
         waiting_count=db.scalar(
             select(func.count()).select_from(ChatRoom).where(ChatRoom.state == 'waiting')
         )
@@ -1705,10 +2094,16 @@ def start_chat(request: Request, db: DbSession = Depends(db_dep)):
         'Your request is in the consultant queue. You can leave a message while you wait.'
     )
     if not consultant_hours():
-        chat_event(
-            db, room.id,
-            'Consultants work on weekdays from 09:00 to 16:00 CAT. Your request will remain in the queue.'
-        )
+        chat_event(db, room.id, 'Agents are not available at the moment. Live chat operates Monday to Friday 09:00–16:00 CAT. Your enquiry has been saved for the next working session.')
+    else:
+        agents_count = db.scalar(select(func.count()).select_from(User).where(
+            User.role == 'agent', User.is_active.is_(True), User.verified.is_(True)
+        )) or 0
+        busy_count = db.scalar(select(func.count()).select_from(ChatRoom).where(
+            ChatRoom.state.in_(('active', 'open')), ChatRoom.agent_id.is_not(None)
+        )) or 0
+        if agents_count == 0 or busy_count >= agents_count * 3:
+            chat_event(db, room.id, 'All consultants are currently busy. You are in the waiting queue and will be notified when a consultant joins.')
     audit(db, u, 'chat.queue_join', 'chat', room.id)
     broadcast(db, 'agent', f'New support request #{room.id}', f'/chat/{room.id}')
     db.commit()
@@ -1849,7 +2244,8 @@ def api_chat_messages(
         'messages': chat_timeline(db, room_id),
         'state': room.state,
         'position': queue_position(db, room),
-        'agent_connected': room.agent_id is not None
+        'agent_connected': room.agent_id is not None,
+        'live_hours': consultant_hours()
     }
 
 @app.get('/health')

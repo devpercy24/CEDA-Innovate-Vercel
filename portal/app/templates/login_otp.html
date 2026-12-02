@@ -1,0 +1,6 @@
+{% extends 'auth_base.html' %}{% block title %}Verify sign in — CEDA Innovate{% endblock %}{% block auth_content %}
+<p class="eyebrow">SECURE SIGN-IN</p><h1>Check your email</h1><p class="muted">Enter the six-digit code sent to your verified email address. The code expires after 10 minutes.</p>
+{% if error %}<p class="inline-error" role="alert">{{error}}</p>{% endif %}
+<form method="post" action="/login/verify"><label>Six-digit code<input name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" minlength="6" pattern="[0-9]{6}" required autofocus></label><button class="btn wide" type="submit">Verify &amp; sign in</button></form>
+<p class="centered small"><a href="/login">Start sign-in again</a></p>
+{% endblock %}

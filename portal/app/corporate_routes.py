@@ -5,6 +5,7 @@ import re
 import secrets
 from pathlib import Path
 from fastapi import Request, Depends, Form, File, UploadFile, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy import select, delete, func
 from sqlalchemy.orm import Session as DbSession
 from PIL import Image, UnidentifiedImageError
@@ -13,8 +14,9 @@ from .security import (audit, create_token, consume_token, validate_password,
                        hash_password, digest_token)
 from .services import move_idea, notify, send_email
 from .model_adviser import request_model_advice
-
+from .production import base_url
 from .storage import save_file, serve_file, delete_file
+
 Image.MAX_IMAGE_PIXELS=12_000_000
 
 def install(app, need_user, csrf, db_dep, render, go, all_reviews_complete, broadcast, rate, client_addr):
@@ -122,7 +124,7 @@ def install(app, need_user, csrf, db_dep, render, go, all_reviews_complete, broa
                   password_hash=hash_password(provisional),role='submitter',verified=False)
         db.add(user);db.flush();db.add(Preference(user_id=user.id))
         token=create_token(db,user.id,'invite',1440)
-        url=os.getenv('APP_BASE_URL','http://127.0.0.1:8000').rstrip('/')+'/account/activate?token='+token
+        url=(base_url() or 'http://127.0.0.1:8000').rstrip('/')+'/account/activate?token='+token
         audit(db,actor,'user.invite','user',user.id)
         db.commit()
         send_email(email,'CEDA Innovate — activate your account',

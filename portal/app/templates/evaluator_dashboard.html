@@ -4,13 +4,13 @@
 {% block workspace_content %}
 <div class="staff-dashboard">
   {% call heading('WORKSPACE / EVALUATION', 'Review workspace', 'Work through your assigned ideas in due-date order.') %}
-  <a class="outline-btn" href="#queue">Filters</a>
+  <a class="outline-btn" href="/ideas/library">All submitted ideas</a>
   {% if next_review %}<a class="btn" href="/ideas/{{next_review.idea.id}}#evaluate">Start next review</a>{% endif %}
   {% endcall %}
   {{stats(metrics)}}
   <div class="staff-grid staff-grid-wide">
     <section class="white-card" id="queue">
-      <div class="staff-card-title"><div><h2>Review queue</h2><p class="muted">Due dates use a 10-calendar-day review target.</p></div>
+      <div class="staff-card-title"><div><h2>Review queue</h2><p class="muted">Planning dates are indicative and are not an official applicant deadline.</p></div>
       <form method="get" action="/dashboard#queue" class="staff-filter">
         <label for="review-filter">Status</label><select id="review-filter" name="review">
           <option value="">All open</option>
@@ -23,7 +23,7 @@
       <div class="table-scroll"><table>
         <thead><tr><th scope="col">Reference</th><th scope="col">Idea</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
         <tbody>{% for row in queue if not filter or row.state == filter or (filter == 'Overdue' and row.overdue) %}
-        <tr><td>{{row.idea.reference}}</td><td><strong>{{row.idea.title}}</strong></td>
+        <tr><td>{{row.idea.reference}}</td><td><strong>{{row.idea.title}}</strong><small class="table-subtitle">{{row.idea.owner.first_name}} {{row.idea.owner.last_name}}</small></td>
         <td class="{{'staff-overdue' if row.overdue}}">{{row.due.strftime('%d %b %Y') if row.due else '—'}}{% if row.overdue %}<small class="table-subtitle staff-overdue">Overdue</small>{% endif %}</td>
         <td><span class="staff-chip {{'warning' if not row.due else 'orange' if row.state == 'In progress' else 'neutral'}}">{{row.state}}</span></td>
         <td><a href="/ideas/{{row.idea.id}}{{'#evaluate' if row.due else '#progress'}}">{{row.action}}</a></td></tr>
@@ -66,7 +66,7 @@
   <section class="white-card" id="completed">
     <h2>Completed reviews</h2>
     <div class="table-scroll"><table><thead><tr><th scope="col">Idea</th><th scope="col">Submitted</th><th scope="col">Score</th><th scope="col">Recommendation</th><th scope="col">Action</th></tr></thead>
-      <tbody>{% for idea, review in completed %}<tr><td><strong>{{idea.title}}</strong><small class="table-subtitle">{{idea.reference}}</small></td><td>{{review.submitted_at.strftime('%d %b %Y')}}</td><td>{{'%.2f'|format(review.weighted_score)}} / 10</td><td>{{review.recommendation|title}}</td><td><a href="/ideas/{{idea.id}}">View</a></td></tr>
+      <tbody>{% for idea, review in completed %}<tr><td><strong>{{idea.title}}</strong><small class="table-subtitle">{{idea.reference}} · {{idea.owner.first_name}} {{idea.owner.last_name}}</small></td><td>{{review.submitted_at.strftime('%d %b %Y')}}</td><td>{{'%.2f'|format(review.weighted_score)}} / 10</td><td>{{review.recommendation|title}}</td><td><a href="/ideas/{{idea.id}}">View</a></td></tr>
       {% else %}<tr><td colspan="5">No completed reviews yet.</td></tr>{% endfor %}</tbody>
     </table></div>
   </section>

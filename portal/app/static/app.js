@@ -276,6 +276,61 @@
     text.textContent=message;
     toast.hidden=false;
   };
+  // Confirm irreversible review/decision actions BEFORE the existing CSRF-aware
+  // fetch handler. Results appear only after the server redirects successfully.
+  const workflowDialog=document.getElementById('confirm-workflow-dialog');
+  if(workflowDialog){
+    const title=workflowDialog.querySelector('#confirm-workflow-heading');
+    const subtitle=workflowDialog.querySelector('#confirm-workflow-subtitle');
+    const details=workflowDialog.querySelector('#confirm-workflow-details');
+    const confirm=workflowDialog.querySelector('#confirm-workflow-submit');
+    let pendingForm=null,pendingSubmitter=null;
+    const detail=(label,value)=>{const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value||'—';row.append(dt,dd);details.append(row);};
+    document.querySelectorAll('form[data-review-confirm]').forEach(form=>{
+      form.addEventListener('submit',event=>{
+        if(form.dataset.workflowConfirmed==='yes'||!form.checkValidity())return;
+        event.preventDefault();event.stopImmediatePropagation();
+        pendingForm=form;pendingSubmitter=event.submitter;
+        details.replaceChildren();
+        if(form.dataset.reviewConfirm==='decision'){
+          const choice=form.querySelector('[name="new_status"]');
+          const label=choice?.selectedOptions[0]?.textContent?.trim()||'';
+          const note=form.querySelector('[name="note"]')?.value.trim()||'';
+          title.textContent='Confirm final decision';
+          subtitle.textContent='Check the decision for this application. You cannot undo it from this screen.';
+          detail('Application',form.dataset.applicationReference);
+          detail('Decision',label);detail('Rationale',note||'No rationale provided');
+        }else{
+          title.textContent='Submit evaluator review?';
+          subtitle.textContent='Your scores and recommendation will be locked after submission.';
+          detail('Weighted score', (form.querySelector('#weighted-total')?.textContent||'—')+' / 10');
+          detail('Recommendation',form.querySelector('[name="recommendation"]')?.selectedOptions[0]?.textContent?.trim());
+          detail('Review summary',form.querySelector('[name="notes"]')?.value.trim());
+        }
+        if(typeof workflowDialog.showModal==='function')workflowDialog.showModal();
+        else if(window.confirm(title.textContent))confirm.click();
+      },true);
+    });
+    confirm.addEventListener('click',()=>{
+      if(!pendingForm)return;
+      const form=pendingForm;
+      form.dataset.workflowConfirmed='yes';
+      workflowDialog.close();
+      // requestSubmit preserves HTML constraint validation and the portal's CSRF handler.
+      if(typeof form.requestSubmit==='function')form.requestSubmit(pendingSubmitter||undefined);
+      else form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
+      form.dataset.workflowConfirmed='no';
+      pendingForm=null;pendingSubmitter=null;
+    });
+  }
+  document.querySelectorAll('[data-result-dialog]').forEach(dialog=>{
+    if(typeof dialog.showModal==='function')dialog.showModal();
+    if(window.history?.replaceState){
+      const url=new URL(window.location.href);
+      url.searchParams.delete('decision');url.searchParams.delete('evaluation');
+      window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+    }
+  });
   // CSRF header is required for every cookie-authenticated POST.
   // Fetch leaves the user's current screen intact on validation failure.
   document.querySelectorAll('form[method="post"]').forEach(form=>{
@@ -363,3 +418,51 @@ document.querySelectorAll('[data-plot-x]').forEach((point) => {
   point.style.left = point.dataset.plotX + '%';
   point.style.bottom = point.dataset.plotY + '%';
 });
+
+document.querySelectorAll('[data-left]').forEach((el) => {
+  el.style.left = el.dataset.left + '%';
+});
+document.querySelectorAll('form[data-autosubmit]').forEach((form) => {
+  form.addEventListener('change', () => form.requestSubmit());
+});
+
+// No tracking scripts: local visual animation with reduced-motion accessibility.
+if (typeof IntersectionObserver !== 'undefined' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  document.documentElement.classList.add('js-reveals');
+  const observer = new IntersectionObserver(items => { items.forEach(e => { if(e.isIntersecting) {e.target.classList.add('is-visible'); observer.unobserve(e.target);} }); }, {threshold:0.12});
+  document.querySelectorAll('.reveal-on-scroll').forEach(el=>observer.observe(el));
+}
+(function() {
+ const heatmap=document.querySelector('[data-decision-heatmap]');
+ if(!heatmap)return;
+ const sliders=Array.from(document.querySelectorAll('.decision-weight-range'));
+ const rows=Array.from(heatmap.querySelectorAll('tbody tr[data-idea-id]'));
+ const baseline=sliders.map(x=>Number(x.value));
+ const sum=document.getElementById('decision-weight-sum');const note=document.getElementById('decision-weight-note');
+ const update=()=>{
+   const weights=sliders.map(x=>Number(x.value)); const total=weights.reduce((a,b)=>a+b,0);
+   sum.textContent=total+'%';
+   sliders.forEach((x,i)=>x.closest('.staff-stage').querySelector('.decision-weight-text').textContent=weights[i]+'%');
+   if (total<=0) {note.textContent='Give at least one criterion a positive weight to preview ranking.';return;}
+   note.textContent=(total===100?'Preview weights total 100%. ':'Preview weights are normalized from '+total+'%. ')+'No official scores or criteria have been changed.';
+   const results=[];
+   rows.forEach(row=>{const cells=Array.from(row.querySelectorAll('td[data-score]')).map(x=>x.dataset.score); const present=cells.every(x=>x!==''&&!isNaN(Number(x)));
+     const score=present?cells.reduce((acc,x,i)=>acc+(Number(x)*(weights[i]||0)),0)/total:null;
+     row.querySelector('.decision-live-total').textContent=score===null?'—':(score/2).toFixed(2);
+     results.push({row,score});
+   });
+   results.sort((a,b)=>(b.score??-1)-(a.score??-1));
+   const tbody=heatmap.querySelector('tbody'); results.forEach((a,i)=>{a.row.querySelector('.decision-rank').textContent=i+1;tbody.appendChild(a.row);});
+   const shortlist=document.getElementById('live-shortlist');
+   if(shortlist){
+     shortlist.replaceChildren();
+     const eligible=results.filter(x=>x.score!==null&&x.row.dataset.flagged==='false').slice(0,3);
+     if(!eligible.length){const blank=document.createElement('p');blank.className='staff-empty';blank.textContent='No eligible cases in this preview.';shortlist.appendChild(blank);}
+     eligible.forEach(x=>{const link=x.row.querySelector('td:last-child a').cloneNode(true);
+       link.textContent=x.row.querySelector('td:nth-child(2) strong').textContent;
+       const block=document.createElement('div');block.className='staff-case';
+       const score=document.createElement('strong');score.textContent=(x.score/2).toFixed(2);block.append(link,score);shortlist.appendChild(block);});
+   }
+ };
+ sliders.forEach(x=>x.addEventListener('input',update));document.getElementById('decision-reset-weights')?.addEventListener('click',()=>{sliders.forEach((x,i)=>x.value=baseline[i]);update();});
+})();

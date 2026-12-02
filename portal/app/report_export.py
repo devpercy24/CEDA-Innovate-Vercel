@@ -12,7 +12,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle, KeepTogether
-from .models import Idea, Idea360Snapshot, Idea360Answer
+from .models import StatusEvent, Idea, Idea360Snapshot, Idea360Answer
 from .journey import STEPS, FIELDS, choice_label
 
 
@@ -26,6 +26,7 @@ def make_report(idea,report,answers):
     ss.add(ParagraphStyle(name='CedSmall',parent=ss['BodyText'],fontSize=8,leading=11,textColor=colors.HexColor('#6f655f'),spaceAfter=7))
     story=[Paragraph('CEDA INNOVATE',ss['CedSmall']),Paragraph('Idea 360 assessment',ss['CedTitle']),
            Paragraph(escape(idea.reference)+' • '+escape(idea.title),ss['CedBody']),
+           Paragraph('Applicant: '+escape(idea.owner.first_name+' '+idea.owner.last_name),ss['CedBody']),
            Paragraph('Status: '+escape(idea.status.replace('_',' ').title()),ss['CedSmall'])]
     def paragraph(label,value):
         text=str(value if value not in (None,'') else 'Not provided')[:4500]
@@ -66,6 +67,31 @@ def make_report(idea,report,answers):
 
 
 def install(app,need_user,db_dep,can_access_idea):
+    @app.get('/ideas/{idea_id}/certificate/{kind}')
+    def certificate(request: Request, idea_id: int, kind: str, db: DbSession = Depends(db_dep)):
+        user = need_user(request, db, ('submitter', 'admin', 'adjudicator'))
+        idea = db.get(Idea, idea_id)
+        if (kind not in ('approved', 'awarded') or not idea or not can_access_idea(db, user, idea)
+                or idea.status not in ('approved', 'awarded') or (kind == 'awarded' and idea.status != kind)):
+            raise HTTPException(404)
+        decision = db.scalar(select(StatusEvent).where(StatusEvent.idea_id == idea_id,
+                             StatusEvent.to_status == kind).order_by(StatusEvent.id.desc()).limit(1))
+        if not decision:
+            raise HTTPException(409, 'A recorded decision is required to issue a certificate')
+        buffer = io.BytesIO()
+        styles = getSampleStyleSheet()
+        title = 'Certificate of approval' if kind == 'approved' else 'Certificate of award'
+        lines = [('Heading2', 'CEDA Innovate'), ('Title', title),
+                 ('Heading2', idea.owner.first_name + ' ' + idea.owner.last_name),
+                 ('BodyText', idea.title), ('BodyText', 'Application reference: ' + idea.reference),
+                 ('BodyText', 'Decision date: ' + decision.created_at.strftime('%d %B %Y')),
+                 ('BodyText', 'Decision record: ' + str(decision.id))]
+        SimpleDocTemplate(buffer, pagesize=A4, topMargin=40*mm).build(
+            [Paragraph(escape(value), styles[style]) for style, value in lines])
+        buffer.seek(0)
+        return StreamingResponse(buffer, media_type='application/pdf', headers={
+            'Content-Disposition': f'attachment; filename="{idea.reference}-{kind}.pdf"'})
+
     @app.get('/ideas/{idea_id}/assessment.pdf')
     def download_assessment(request:Request,idea_id:int,db:DbSession=Depends(db_dep)):
         user=need_user(request,db,('submitter','evaluator','adjudicator','admin'))

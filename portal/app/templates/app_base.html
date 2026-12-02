@@ -1,18 +1,25 @@
 {% extends 'base.html' %}
-{% block body_class %}workspace-body{% if request.url.path == '/dashboard' and user.role in ('admin','evaluator','adjudicator') %} staff-workspace{% endif %}{% endblock %}
+{% block body_class %}workspace-body{% if user.role=='submitter' and request.url.path=='/dashboard' %} applicant-home{% endif %}{% if request.url.path == '/dashboard' and user.role in ('admin','evaluator','adjudicator') %} staff-workspace{% endif %}{% endblock %}
 {% block content %}
+{% set applicant_home = user.role=='submitter' and request.url.path=='/dashboard' %}
 <div class="workspace">
   <aside class="sidebar">
     <span class="brand brand-sidebar" aria-label="CEDA Innovate"><img src="/static/img/ceda-logo.webp" alt="CEDA — Finance · Develop · Sustain"></span>
-    <small class="side-label">{{ {'submitter':'APPLICANT','evaluator':'EVALUATION','adjudicator':'ADJUDICATION','admin':'ADMINISTRATION','agent':'SUPPORT'}[user.role] }} WORKSPACE</small>
+    <small class="side-label">{{ 'SYSTEM ADMINISTRATION' if user.is_super_admin else {'submitter':'APPLICANT','evaluator':'EVALUATION','adjudicator':'ADJUDICATION','admin':'ADMINISTRATION','agent':'SUPPORT'}[user.role] }} WORKSPACE</small>
     <nav class="side-nav" aria-label="Workspace navigation">
-      <a href="/dashboard" class="{% if request.url.path=='/dashboard' %}is-active{% endif %}"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#dashboard"></use></svg> <span>{{ {'admin':'Overview','evaluator':'Dashboard','adjudicator':'Score comparison'}.get(user.role, 'My dashboard') }}</span></a>
-      {% if user.role=='submitter' %}
-        <a href="/dashboard#submissions"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#file"></use></svg> <span>My submissions</span></a>
-        <a href="/intake/new"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#plus"></use></svg> <span>Start Idea 360</span></a>
-        <a href="/dashboard#activity"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#clock"></use></svg> <span>Messages &amp; feedback</span></a>
-        <a href="/chat"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg> <span>Consultant chat</span></a>
+      <a href="/dashboard" class="{% if request.url.path=='/dashboard' %}is-active{% endif %}"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#dashboard"></use></svg> <span>{{ 'System overview' if user.is_super_admin else {'admin':'Overview','evaluator':'Dashboard','adjudicator':'Score comparison','submitter':'Dashboard'}.get(user.role, 'My dashboard') }}</span></a>
+      {% if user.is_super_admin %}
+        <a href="/admin#accounts"><svg class="nav-svg"><use href="/static/icons.svg#user"></use></svg><span>Account administration</span></a>
+        <a href="/admin/audit"><svg class="nav-svg"><use href="/static/icons.svg#file"></use></svg><span>Audit trail</span></a>
+        <a href="/admin/system"><svg class="nav-svg"><use href="/static/icons.svg#settings"></use></svg><span>System management</span></a>
+        <a href="/admin/agents"><svg class="nav-svg"><use href="/static/icons.svg#user"></use></svg><span>Staff directory</span></a>
+      {% elif user.role=='submitter' %}
+        <a href="/dashboard#my-ideas"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#file"></use></svg> <span>My ideas</span></a>
+        <a href="/intake/new"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#plus"></use></svg> <span>Submit an idea</span></a>
+        <a href="/dashboard#reply"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg> <span>Messages</span>{% if pending_replies %}<b class="side-badge">{{pending_replies}}</b>{% endif %}</a>
+        <a href="/chat"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#user"></use></svg> <span>Consultant chat</span></a>
       {% elif user.role=='evaluator' %}
+        <a href="/ideas/library"><svg class="nav-svg"><use href="/static/icons.svg#file"></use></svg> <span>Idea library</span></a>
         <a href="/dashboard#queue"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#file"></use></svg> <span>Review queue</span></a>
         <a href="/dashboard#completed"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#check"></use></svg> <span>Completed reviews</span></a>
         <a href="/dashboard#scores"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chart"></use></svg> <span>Scoring comparison</span></a>
@@ -21,26 +28,27 @@
         <a href="/reports"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chart"></use></svg> <span>Reports</span></a>
         <a href="/dashboard#weights"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg> <span>Criteria weights</span></a>
         <a href="/dashboard#decisions"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#check"></use></svg> <span>Decisions</span></a>
-      {% elif user.role=='admin' %}
+      {% elif user.role=='admin' %}<a href='/ideas/library'>Idea library</a><a href='/admin#support-team'>Support agents</a>
         <a href="/dashboard?focus=assign#queue"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#file"></use></svg> <span>Assignment queue</span></a>
         <a href="/admin"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg> <span>Administration</span></a>
-        <a href="/admin/audit"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#clock"></use></svg> <span>Audit trail</span></a>
         <a href="/reports"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chart"></use></svg> <span>Reports</span></a>
       {% elif user.role=='agent' %}
         <a href="/chat"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg> <span>Support conversations</span></a>
       {% endif %}
-      <a href="/notifications"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg> <span>Notifications</span></a>
+      {% if not user.is_super_admin %}<a href="/alerts" class="{% if request.url.path=='/alerts' %}is-active{% endif %}"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg> <span>Alert subscriptions</span></a>
+      {% endif %}<a href="/notifications"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg> <span>Notifications</span></a>
       {% if user.role=='submitter' %}<a href="/faq"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#info"></use></svg> <span>Help &amp; FAQs</span></a>{% endif %}
       <a href="/account/profile" class="{% if request.url.path=='/account/profile' %}is-active{% endif %}"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#chat"></use></svg> <span>My profile</span></a>
       <a href="/account/password"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#settings"></use></svg> <span>Security settings</span></a>
     </nav>
     <div class="sidebar-bottom">
-      {% if user.role=='submitter' %}<div class="support"><strong>Need assistance?</strong><p>Get answers and support for your submission.</p><a href="/faq">Visit Help Centre</a></div>{% endif %}
+      {% if user.role=='submitter' %}<div class="support support-help"><strong>Need help?</strong><p class="support-status {{'is-open' if consultant_is_open() else 'is-closed'}}"><i aria-hidden="true"></i>{{'Consultant online' if consultant_is_open() else 'Consultants offline'}}</p><small>09:00–16:00, Mon–Fri</small><a href="/chat">Chat with a consultant</a></div>{% endif %}
+      {% if applicant_home %}<form method="post" action="/logout" class="side-signout"><button type="submit" class="signout-btn">Sign out ↗</button></form>{% endif %}
       <a class="identity" href="/account/profile" aria-label="Edit my profile"><span class="avatar">{% if user.avatar_key %}<img src="/account/avatar" alt="">{% else %}{{user.first_name[0]}}{{user.last_name[0]}}{% endif %}</span><div><strong>{{user.first_name}} {{user.last_name}}</strong><small>{{'Super administrator' if user.is_super_admin else {'submitter':'Applicant','evaluator':'Evaluator','adjudicator':'Adjudicator','admin':'Administrator','agent':'Consultant'}[user.role] }}</small></div></a>
     </div>
   </aside>
   <div class="main-column">
-    <header class="workspace-top"><div><small>CEDA INNOVATION PORTAL</small><strong>{{ {'submitter':'Applicant workspace','evaluator':'Evaluator workspace','adjudicator':'Adjudication workspace','admin':'Administration workspace','agent':'Consultant workspace'}[user.role] }}</strong></div><div class="top-right"><a class="header-bell" href="/notifications" aria-label="Notifications"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg> <span id="notifications-badge" class="notifications-badge" hidden></span></a><form method="post" action="/logout" class="header-signout"><button type="submit" class="signout-btn">Sign out ↗</button></form><a class="avatar" href="/account/profile" aria-label="My profile">{% if user.avatar_key %}<img src="/account/avatar" alt="">{% else %}{{user.first_name[0]}}{{user.last_name[0]}}{% endif %}</a></div></header>
+    <header class="workspace-top{{' workspace-top-compact' if applicant_home}}"><div><small>CEDA INNOVATION PORTAL</small><strong>{{ 'System management' if user.is_super_admin else {'submitter':'Applicant workspace','evaluator':'Evaluator workspace','adjudicator':'Adjudication workspace','admin':'Administration workspace','agent':'Consultant workspace'}[user.role] }}</strong></div><div class="top-right"><a class="header-bell" href="/notifications" aria-label="Notifications"><svg class="nav-svg" aria-hidden="true"><use href="/static/icons.svg#bell"></use></svg> <span id="notifications-badge" class="notifications-badge" hidden></span></a><form method="post" action="/logout" class="header-signout"><button type="submit" class="signout-btn">Sign out ↗</button></form><a class="avatar" href="/account/profile" aria-label="My profile">{% if user.avatar_key %}<img src="/account/avatar" alt="">{% else %}{{user.first_name[0]}}{{user.last_name[0]}}{% endif %}</a></div></header>
     <main class="workspace-main">{% block workspace_content %}{% endblock %}</main>
     <footer class="workspace-footer">CEDA INNOVATION PORTAL · {{user.role|upper}} WORKSPACE <span>Secure Innovation Management</span></footer>
   </div>

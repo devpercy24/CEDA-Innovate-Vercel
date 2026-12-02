@@ -4,16 +4,22 @@ Never expose a draft to reviewers or accept step N before steps < N have been sa
 """
 import json
 import secrets
+import io
+import uuid
+import zipfile
+from pathlib import Path
+from starlette.datastructures import UploadFile
 from fastapi import Request, Depends, Form, HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 from .models import (Idea, IdeaJourney, Idea360Profile, Idea360Answer, Idea360Snapshot,
-                     Idea360Note, Idea360Research, StatusEvent, IdeaClassification, User, now)
+                     Idea360Note, Idea360Research, StatusEvent, IdeaClassification, User, Content, PortalAsset, Attachment, Assignment, now)
 from .journey import (STEPS, FIELDS, CHOICES, SECTORS, visible_fields,
                       validate_step, validate_complete, summarize, choice_label)
 from .security import audit
 from .services import notify
 from .idea360_adviser import advice_for
+from .storage import save_file, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_LABEL
 
 
 def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast, rate):
@@ -27,12 +33,24 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
 
     def answers_for(db,idea_id):
         return {a.question_key:a.answer for a in db.scalars(select(Idea360Answer).where(Idea360Answer.idea_id==idea_id))}
+    def application_fields(db, active_only=True):
+        query = select(Content).where(Content.kind == 'application_field')
+        if active_only:
+            query = query.where(Content.published.is_(True))
+        rows = list(db.scalars(query.order_by(Content.id)))
+        return [{'id': item.id, 'label': item.title,
+                 'hint': json.loads(item.body).get('hint', ''),
+                 'required': bool(json.loads(item.body).get('required', False))}
+                for item in rows]
+
 
     @app.get('/intake/new')
     def intro(request:Request, db:DbSession=Depends(db_dep)):
         user=need_user(request,db,('submitter',))
         drafts=list(db.scalars(select(Idea).where(Idea.owner_id==user.id,Idea.status=='draft').order_by(Idea.id.desc())))
-        return render(request,'journey_intro.html',user=user,drafts=drafts)
+        content=list(db.scalars(select(Content).where(Content.kind=='application', Content.published.is_(True)).order_by(Content.id.desc())))
+        documents=list(db.scalars(select(PortalAsset).order_by(PortalAsset.id.desc())))
+        return render(request,'journey_intro.html',user=user,drafts=drafts,application_content=content,documents=documents)
 
     @app.post('/ideas/new')
     def start(request:Request, db:DbSession=Depends(db_dep)):
@@ -59,6 +77,8 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
             steps=STEPS,step=step,meta=STEPS[step-1],answers=answers,
             fields=visible_fields(step,sector),choices=CHOICES,sectors=SECTORS,
             choice_label=choice_label,adviser=advice_for(answers) if answers else None,
+            application_fields=application_fields(db) if step==5 else [],
+            attachments=list(db.scalars(select(Attachment).where(Attachment.idea_id==idea_id))) if step==5 else [],
             report=summarize(answers) if step==5 and all(k in answers for k in FIELDS[4]) else None)
 
     @app.post('/journey/{idea_id}/{step}')
@@ -73,9 +93,52 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
         data={key:form.get(key,'') for key in visible_fields(step,sector)}
         cleaned=validate_step(step,data,sector)
         if step==5:
+            for question in application_fields(db):
+                key = 'extra_' + str(question['id'])
+                value = form.get(key, '')
+                if not isinstance(value, str):
+                    raise HTTPException(422, 'Invalid application answer')
+                value = value.strip()
+                if question['required'] and len(value) < 5:
+                    raise HTTPException(422, 'Please complete ' + question['label'])
+                if len(value) > 1000:
+                    raise HTTPException(422, 'Additional application answers must be 1000 characters or fewer')
+                cleaned[key] = value
+                # Snapshot label so future admin edits cannot silently change past review evidence.
+                cleaned['extra_label_' + str(question['id'])] = question['label']
+        supporting_document = None
+        if step==5:
             if journey.current_step!=5:raise HTTPException(409,'Complete the earlier stages')
             if form.get('agree')!='yes':raise HTTPException(422,'Please confirm your information before submitting')
             answers.update(cleaned);validate_complete(answers)
+            uploaded = form.get('supporting_document')
+            if isinstance(uploaded, UploadFile) and uploaded.filename:
+                ext = Path(uploaded.filename).suffix.lower()
+                allowed = {
+                    '.pdf':'application/pdf', '.png':'image/png',
+                    '.jpg':'image/jpeg', '.jpeg':'image/jpeg',
+                    '.docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                }
+                if ext not in allowed:
+                    raise HTTPException(415, 'Supporting documents must be PDF, DOCX, PNG or JPG')
+                contents = await uploaded.read(MAX_DOCUMENT_BYTES+1)
+                if len(contents)>MAX_DOCUMENT_BYTES:
+                    raise HTTPException(413, f'Maximum supporting document size is {MAX_DOCUMENT_LABEL}')
+                if ext == '.docx':
+                    try:
+                        with zipfile.ZipFile(io.BytesIO(contents)) as archive:
+                            names = {item.filename for item in archive.infolist()}
+                            if not {'[Content_Types].xml','word/document.xml'}.issubset(names):
+                                raise ValueError('Invalid Word file')
+                            if sum(item.file_size for item in archive.infolist()) > 30*1024*1024:
+                                raise ValueError('Word file expanded too far')
+                    except (zipfile.BadZipFile,ValueError,OverflowError):
+                        raise HTTPException(415,'Invalid Word file')
+                elif not (contents.startswith(b'%PDF-') if ext=='.pdf' else
+                          contents.startswith(b'\x89PNG\r\n\x1a\n') if ext=='.png' else
+                          contents.startswith(b'\xff\xd8\xff')):
+                    raise HTTPException(415,'Supporting file does not match extension')
+                supporting_document=(uuid.uuid4().hex+ext, contents, allowed[ext], Path(uploaded.filename).name[:255])
         for key,value in cleaned.items():
             existing=db.scalar(select(Idea360Answer).where(Idea360Answer.idea_id==idea_id,Idea360Answer.question_key==key))
             if existing:existing.answer=value
@@ -99,6 +162,12 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
         idea.impact=cleaned['impact']
         idea.status='submitted'
         journey.completed_at=now()
+        if supporting_document:
+            key, contents, mime, filename = supporting_document
+            save_file(db, key, contents)
+            db.add(Attachment(idea_id=idea.id, uploader_id=user.id, filename=filename,
+                              storage_key=key, content_type=mime, byte_size=len(contents)))
+            audit(db,user,'attachment.upload_with_submission','idea',idea.id)
         report=summarize(answers)
         report['adviser']=advice_for(answers)
         db.add(Idea360Snapshot(idea_id=idea.id,author_id=user.id,revision=1,
@@ -125,9 +194,15 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
         if user.role=='submitter':notes=[x for x in notes if x.visibility=='applicant']
         authors={u.id:f'{u.first_name} {u.last_name}' for u in db.scalars(select(User).where(User.id.in_([x.author_id for x in notes] or [-1])))}
         latest_research=db.scalar(select(Idea360Research).where(Idea360Research.idea_id==idea_id,Idea360Research.idea_version==idea.version).order_by(Idea360Research.id.desc()))
+        custom_answers=[{'label': answers.get('extra_label_'+str(q['id']),q['label']),
+                         'value': answers.get('extra_'+str(q['id']), '')}
+                        for q in application_fields(db, active_only=False)
+                        if answers.get('extra_'+str(q['id']), '')]
         return render(request,'assessment.html',user=user,idea=idea,answers=answers,report=report,
                       research=latest_research,ai_enabled=bool(__import__('os').getenv('IDEA360_AI_ENDPOINT','') or (__import__('os').getenv('IDEA360_AI_PROVIDER','')=='openai' and __import__('os').getenv('OPENAI_API_KEY',''))), 
-                      steps=STEPS,fields=FIELDS,choice_label=choice_label,notes=notes,authors=authors)
+                      steps=STEPS,fields=FIELDS,choice_label=choice_label,notes=notes,authors=authors,
+                      custom_answers=custom_answers,
+                      evaluation_assigned=bool(db.scalar(select(Assignment.id).where(Assignment.idea_id==idea_id,Assignment.evaluator_id==user.id))) if user.role=='evaluator' else False)
 
     @app.post('/ideas/{idea_id}/assessment/notes')
     def add_note(request:Request,idea_id:int,step:int=Form(...),visibility:str=Form(...),message:str=Form(...),db:DbSession=Depends(db_dep)):
@@ -135,6 +210,8 @@ def install(app, need_user, csrf, db_dep, render, go, can_access_idea, broadcast
         user=need_user(request,db,('admin','evaluator','adjudicator'))
         idea=db.get(Idea,idea_id)
         if not idea or idea.status=='draft' or not can_access_idea(db,user,idea):raise HTTPException(404)
+        if user.role=='evaluator' and not db.scalar(select(Assignment.id).where(Assignment.idea_id==idea_id,Assignment.evaluator_id==user.id)):
+            raise HTTPException(403,'Evaluation guidance requires assignment')
         if step not in range(1,6) or visibility not in ('applicant','internal') or not 10<=len(message.strip())<=3000:
             raise HTTPException(422,'Please enter valid guidance')
         db.add(Idea360Note(idea_id=idea_id,author_id=user.id,level=step,visibility=visibility,message=message.strip()))

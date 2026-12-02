@@ -3,60 +3,60 @@
 {% block title %}Score comparison — CEDA Innovate{% endblock %}
 {% block workspace_content %}
 <div class="staff-dashboard">
-  {% call heading('WORKSPACE / ADJUDICATION', 'Score comparison', 'Compare evaluator scores and open each case to record a decision.') %}
+  {% call heading('WORKSPACE / ADJUDICATION', 'Score comparison', 'Compare panel results on a five-point display, preview weight scenarios and open cases for audited decisions.') %}
   <a class="outline-btn" href="/dashboard/scores.csv">Export scores</a>
   <a class="btn" href="#queue">Decision queue</a>
   {% endcall %}
   {{stats(metrics)}}
   <div class="staff-grid staff-grid-wide">
     <section class="white-card" id="queue">
-      <h2>Criteria heatmap</h2><p class="muted">Average submitted scores by criterion · out of 10</p>
-      <div class="table-scroll"><table class="staff-heatmap">
+      <h2>Criteria heatmap</h2><p class="muted">Panel scores displayed on a 1–5 scale (underlying scorecards are 0–10). Weight changes here are preview-only.</p>
+      <div class="table-scroll"><table class="staff-heatmap" data-decision-heatmap>
         <thead><tr><th scope="col">Rank</th><th scope="col">Idea</th>
           {% for criterion in criteria %}<th scope="col">{{criterion.name}}</th>{% endfor %}
           <th scope="col">Weighted</th><th scope="col">Action</th></tr></thead>
         <tbody>{% for row in rows %}
-        <tr><td>{{loop.index}}</td><td><strong>{{row.idea.title}}</strong><small class="table-subtitle">{{row.idea.reference}}</small></td>
-          {% for value in row.cells %}<td class="heat-cell"><span{% if value is not none %} data-heat="{{value / 12}}" class="{{'high-score' if value >= 7}}" {% endif %}>{{'%.1f'|format(value) if value is not none else '—'}}</span></td>{% endfor %}
-          <td><strong>{{'%.2f'|format(row.total) if row.total is not none else '—'}}</strong></td>
+        <tr data-idea-id="{{row.idea.id}}" data-flagged="{{'true' if row.flagged else 'false'}}"><td class="decision-rank">{{loop.index}}</td><td><strong>{{row.idea.title}}</strong><small class="table-subtitle">{{row.idea.reference}} · {{row.idea.owner.first_name}} {{row.idea.owner.last_name}}</small></td>
+          {% for value in row.cells %}<td class="heat-cell" data-score="{{value if value is not none else ''}}"><span{% if value is not none %} data-heat="{{value / 12}}" class="{{'high-score' if value >= 7}}" {% endif %}>{{'%.1f'|format(value / 2) if value is not none else '—'}}</span></td>{% endfor %}
+          <td><strong class="decision-live-total">{{'%.2f'|format(row.total / 2) if row.total is not none else '—'}}</strong></td>
           <td><a href="/ideas/{{row.idea.id}}#decision">Review case</a></td></tr>
         {% else %}<tr><td colspan="{{criteria|length + 4}}">No cases are ready for adjudication.</td></tr>{% endfor %}</tbody>
       </table></div>
     </section>
     <div>
       <section class="white-card" id="weights">
-        <h2>Criteria weights</h2><p class="muted">Active evaluation scorecard</p>
+        <h2>Criteria weights</h2><p class="muted">Explore scoring scenarios. Official weights are only changed by authorized administrators.</p>
         {% for criterion in criteria %}
-        <div class="staff-stage"><div><strong>{{criterion.name}}</strong><span>{{criterion.weight|round(1)}}%</span></div>{{meter(criterion.weight, 100, criterion.name)}}</div>
+        <div class="staff-stage"><div><strong>{{criterion.name}}</strong><span class="decision-weight-text">{{criterion.weight|round(1)}}%</span></div><input class="decision-weight-range" type="range" min="0" max="100" step="1" value="{{criterion.weight|round|int}}" data-weight-index="{{loop.index0}}" aria-label="Preview weight for {{criterion.name}}"></div>
         {% else %}<p class="staff-empty">No scoring criteria configured.</p>{% endfor %}
-        {% if criteria %}<div class="staff-stage"><div><strong>Total weight</strong><span>{{criteria|sum(attribute='weight')|round(1)}}%</span></div></div>{% endif %}
+        {% if criteria %}<p id="decision-weight-note" class="muted" role="status">Adjusting the preview never changes saved scores or official policy.</p><button type="button" class="outline-btn" id="decision-reset-weights">Reset preview</button><div class="staff-stage"><div><strong>Total weight</strong><span><output id="decision-weight-sum">{{criteria|sum(attribute='weight')|round(1)}}%</output></span></div></div>{% endif %}
       </section>
-      <section class="white-card">
-        <h2>Recommended shortlist</h2><p class="muted">Highest scores without a flagged panel disagreement.</p>
-        {% for row in shortlist %}<div class="staff-case"><a href="/ideas/{{row.idea.id}}#decision">{{row.idea.title}}</a><strong>{{'%.2f'|format(row.total)}}</strong></div>
-        {% else %}<p class="staff-empty">No cases meet the shortlist criteria yet.</p>{% endfor %}
+      <section class="white-card" id="shortlist-panel">
+        <h2>Recommended shortlist</h2><p class="muted">Preview top cases without panel disagreement. Review cases individually before deciding.</p><div id="live-shortlist">
+        {% for row in shortlist %}<div class="staff-case" data-shortlist-idea="{{row.idea.id}}"><a href="/ideas/{{row.idea.id}}#decision">{{row.idea.title}}</a><strong>{{'%.2f'|format(row.total / 2)}}</strong></div>
+        {% else %}<p class="staff-empty">No cases meet the shortlist criteria yet.</p>{% endfor %}</div>
       </section>
     </div>
   </div>
   <div class="staff-grid">
     <section class="white-card">
-      <h2>Impact vs feasibility</h2><p class="muted">Panel averages for Expected impact and Feasibility · out of 10.</p>
+      <h2>Impact vs feasibility</h2><p class="muted">Panel averages for Expected impact and Feasibility, normalized to five-point display.</p>
       {% if positions %}
       <div class="staff-plot" aria-label="Impact plotted against feasibility">
         {% for rank, idea, feasibility, impact in positions %}
         <a href="/ideas/{{idea.id}}#decision" data-plot-x="{{feasibility * 100 / 11 + 4.545}}"
            data-plot-y="{{impact * 100 / 11 + 4.545}}"
-           title="{{idea.title}} · Impact {{'%.1f'|format(impact)}} · Feasibility {{'%.1f'|format(feasibility)}}"
-           aria-label="{{idea.title}} · Impact {{'%.1f'|format(impact)}} · Feasibility {{'%.1f'|format(feasibility)}}">{{rank}}</a>
+           title="{{idea.title}} · Impact {{'%.1f'|format(impact / 2)}} · Feasibility {{'%.1f'|format(feasibility / 2)}}"
+           aria-label="{{idea.title}} · Impact {{'%.1f'|format(impact / 2)}} · Feasibility {{'%.1f'|format(feasibility / 2)}}">{{rank}}</a>
         {% endfor %}
       </div>
       <div class="staff-axis"><span>Lower feasibility</span><span>Higher feasibility</span></div>
       {% else %}<p class="staff-empty">Cases appear here when both criteria have submitted scores.</p>{% endif %}
     </section>
     <section class="white-card" id="discussion">
-      <h2>Needs discussion</h2><p class="muted">Split recommendations or a score gap of at least two points.</p>
+      <h2>Needs discussion</h2><p class="muted">Split recommendations or a panel spread of at least one point on the five-point display.</p>
       {% for row in flags %}
-      <div class="staff-alert warning"><div><strong>{{row.idea.title}}</strong><small class="table-subtitle">{{row.idea.reference}} · {{'%.2f'|format(row.spread)}} point spread</small></div><a class="outline-btn" href="/ideas/{{row.idea.id}}#decision">Review disagreement</a></div>
+      <div class="staff-alert warning"><div><strong>{{row.idea.title}}</strong><small class="table-subtitle">{{row.idea.reference}} · {{'%.2f'|format(row.spread / 2)}} / 5 spread</small></div><a class="outline-btn" href="/ideas/{{row.idea.id}}#decision">Review disagreement</a></div>
       {% else %}<p class="staff-empty">No cases flagged for discussion.</p>{% endfor %}
     </section>
   </div>
