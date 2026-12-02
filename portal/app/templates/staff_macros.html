@@ -1,0 +1,26 @@
+{% macro heading(section, title, description) %}
+<div class="page-intro staff-heading">
+  <div><small>{{section}}</small><h1>{{title}}</h1><p class="muted">{{description}}</p></div>
+  <div class="staff-actions">{{caller()}}</div>
+</div>
+{% endmacro %}
+
+{% macro stats(metrics) %}
+<div class="stat-grid staff-stats">
+  {% for label, value, detail in metrics %}
+  <article class="stat-card"><small>{{label}}</small><strong>{{value}}</strong><p>{{detail}}</p></article>
+  {% endfor %}
+</div>
+{% endmacro %}
+
+{% macro meter(value, maximum, label, tone='orange') %}
+<meter class="staff-meter {{tone}}" min="0" max="{{maximum if maximum > 0 else 1}}" value="{{[value, maximum]|min}}" aria-label="{{label}}">{{value}} / {{maximum}}</meter>
+{% endmacro %}
+
+{% macro bars(items, max_value, tone='orange') %}
+{% for label, value in items %}
+<div class="staff-bar-row"><span>{{label}}</span>{{meter(value, max_value, label, tone)}}<b>{{value}}</b></div>
+{% else %}
+<p class="muted">No records yet.</p>
+{% endfor %}
+{% endmacro %}

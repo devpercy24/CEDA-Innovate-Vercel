@@ -1,0 +1,42 @@
+{% extends 'app_base.html' %}
+{% block title %}Notifications — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="page-intro">
+  <div><small>WORKSPACE / NOTIFICATIONS</small><h1>Notifications</h1><p class="muted">Updates about your submissions, reviews and account.</p></div>
+</div>
+<section class="white-card notification-center" aria-labelledby="notification-heading">
+  <div class="notification-heading-row">
+    <div>
+      <p class="eyebrow">YOUR UPDATES</p>
+      <h2 id="notification-heading">Inbox <span class="inbox-unread-pill" id="inbox-unread-count" {% if not unread_total %}hidden{% endif %}>{{unread_total}} unread</span></h2>
+    </div>
+    {% if unread_total %}
+    <form method="post" action="/notifications/read-all"><button type="submit" class="outline-btn">Mark all as read</button></form>
+    {% endif %}
+  </div>
+  <div class="notification-filters" role="group" aria-label="Filter notifications">
+    <button type="button" class="notification-filter is-selected" data-notification-filter="all" aria-pressed="true">All updates</button>
+    <button type="button" class="notification-filter" data-notification-filter="unread" aria-pressed="false">Unread <span class="filter-unread-count">{{unread_total}}</span></button>
+  </div>
+  <div class="notification-list" id="notification-list">
+    {% for n in notifications %}
+    <article class="notification-entry {{'is-unread' if not n.read_at else 'is-read'}}" data-notification-state="{{'unread' if not n.read_at else 'read'}}">
+      <span class="notification-state-indicator" aria-label="{{'Unread' if not n.read_at else 'Read'}}"></span>
+      <div class="notification-content">
+        <form method="post" action="/notifications/{{n.id}}/open">
+          <button class="notification-open-link" type="submit">{{n.text}}</button>
+        </form>
+        <small>{{n.created_at.strftime('%d %b %Y · %H:%M')}} · {{'New' if not n.read_at else 'Read'}}</small>
+      </div>
+      {% if not n.read_at %}
+      <form method="post" action="/notifications/{{n.id}}/read" class="notification-action"><button type="submit" class="outline-btn">Mark read</button></form>
+      {% endif %}
+    </article>
+    {% else %}
+    <div class="empty-state">You're all caught up. New updates will appear here.</div>
+    {% endfor %}
+  </div>
+  {% if notifications %}<p class="muted notification-no-unread" id="notification-no-unread" hidden>No unread notifications. You're all caught up.</p>{% endif %}
+  <p class="notification-help muted">Opening an update marks it as read. Read updates will not count as new when you sign in again.</p>
+</section>
+{% endblock %}

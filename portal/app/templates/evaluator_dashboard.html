@@ -1,0 +1,74 @@
+{% extends 'app_base.html' %}
+{% from 'staff_macros.html' import heading, stats, meter %}
+{% block title %}Review workspace — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="staff-dashboard">
+  {% call heading('WORKSPACE / EVALUATION', 'Review workspace', 'Work through your assigned ideas in due-date order.') %}
+  <a class="outline-btn" href="#queue">Filters</a>
+  {% if next_review %}<a class="btn" href="/ideas/{{next_review.idea.id}}#evaluate">Start next review</a>{% endif %}
+  {% endcall %}
+  {{stats(metrics)}}
+  <div class="staff-grid staff-grid-wide">
+    <section class="white-card" id="queue">
+      <div class="staff-card-title"><div><h2>Review queue</h2><p class="muted">Due dates use a 10-calendar-day review target.</p></div>
+      <form method="get" action="/dashboard#queue" class="staff-filter">
+        <label for="review-filter">Status</label><select id="review-filter" name="review">
+          <option value="">All open</option>
+          {% for state in ['Not started', 'In progress', 'Awaiting applicant', 'Overdue'] %}
+          <option {% if state == request.query_params.get('review') %}selected{% endif %}>{{state}}</option>
+          {% endfor %}
+        </select><button class="outline-btn">Apply</button>
+      </form></div>
+      {% set filter = request.query_params.get('review') %}
+      <div class="table-scroll"><table>
+        <thead><tr><th scope="col">Reference</th><th scope="col">Idea</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+        <tbody>{% for row in queue if not filter or row.state == filter or (filter == 'Overdue' and row.overdue) %}
+        <tr><td>{{row.idea.reference}}</td><td><strong>{{row.idea.title}}</strong></td>
+        <td class="{{'staff-overdue' if row.overdue}}">{{row.due.strftime('%d %b %Y') if row.due else '—'}}{% if row.overdue %}<small class="table-subtitle staff-overdue">Overdue</small>{% endif %}</td>
+        <td><span class="staff-chip {{'warning' if not row.due else 'orange' if row.state == 'In progress' else 'neutral'}}">{{row.state}}</span></td>
+        <td><a href="/ideas/{{row.idea.id}}{{'#evaluate' if row.due else '#progress'}}">{{row.action}}</a></td></tr>
+        {% else %}<tr><td colspan="5">No reviews match this queue.</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </section>
+    <div>
+      <section class="white-card">
+        <h2>My workload</h2><p class="muted">{{workload}} open reviews · {{capacity}} planning capacity</p>
+        {{meter(workload, capacity, 'My workload')}}
+        <p class="staff-meter-note">{{(100 * workload / capacity)|round|int}}% of planning capacity</p>
+      </section>
+      <section class="white-card">
+        <h2>Review panel progress</h2><p class="muted">Submitted scorecards across my assigned ideas</p>
+        {{meter(panel_done, panel_total, 'Panel scorecards completed', 'good')}}
+        <p class="staff-meter-note">{{panel_done}} of {{panel_total}} complete</p>
+      </section>
+    </div>
+  </div>
+  <div class="staff-grid staff-grid-wide">
+    <section class="white-card" id="scores">
+      <h2>My scoring vs panel average</h2><p class="muted">Submitted scores on ideas I reviewed · out of 10</p>
+      {% for label, my_score, peer_score in comparison %}
+      <div class="staff-stage"><strong>{{label}}</strong>
+        <div class="staff-score-row"><span>Mine</span>{{meter(my_score, 10, label ~ ' · mine')}}<b>{{'%.1f'|format(my_score)}}</b></div>
+        {% if peer_score is not none %}<div class="staff-score-row"><span>Panel</span>{{meter(peer_score, 10, label ~ ' · panel', 'neutral')}}<b>{{'%.1f'|format(peer_score)}}</b></div>{% endif %}
+      </div>
+      {% else %}<p class="staff-empty">Your scores appear here after you submit a review.</p>{% endfor %}
+    </section>
+    <section class="white-card">
+      <div class="staff-card-title"><h2>Recent activity</h2><a href="/notifications">Notifications</a></div>
+      {% for idea, action, date in activity %}
+      <div class="activity"><span aria-hidden="true">●</span><div><a href="/ideas/{{idea.id}}">{{action}}</a><small>{{idea.reference}} · {{date.strftime('%d %b %Y')}}</small></div></div>
+      {% else %}
+        {% for n in notifications[:5] %}<div class="activity"><span aria-hidden="true">●</span><div><a href="{{n.link}}">{{n.text}}</a><small>{{n.created_at.strftime('%d %b %Y')}}</small></div></div>
+        {% else %}<p class="staff-empty">No recent updates.</p>{% endfor %}
+      {% endfor %}
+    </section>
+  </div>
+  <section class="white-card" id="completed">
+    <h2>Completed reviews</h2>
+    <div class="table-scroll"><table><thead><tr><th scope="col">Idea</th><th scope="col">Submitted</th><th scope="col">Score</th><th scope="col">Recommendation</th><th scope="col">Action</th></tr></thead>
+      <tbody>{% for idea, review in completed %}<tr><td><strong>{{idea.title}}</strong><small class="table-subtitle">{{idea.reference}}</small></td><td>{{review.submitted_at.strftime('%d %b %Y')}}</td><td>{{'%.2f'|format(review.weighted_score)}} / 10</td><td>{{review.recommendation|title}}</td><td><a href="/ideas/{{idea.id}}">View</a></td></tr>
+      {% else %}<tr><td colspan="5">No completed reviews yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</div>
+{% endblock %}

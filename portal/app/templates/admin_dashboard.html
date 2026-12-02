@@ -1,0 +1,103 @@
+{% extends 'app_base.html' %}
+{% from 'staff_macros.html' import heading, stats, meter, bars %}
+{% block title %}Innovation operations — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="staff-dashboard">
+  {% call heading('WORKSPACE / ADMINISTRATION', 'Innovation operations', 'See which ideas need attention and where work is slowing down.') %}
+  <a class="outline-btn" href="/reports/export.csv">Export</a>
+  <a class="btn" href="/dashboard?focus=assign#queue">Assign evaluators</a>
+  {% endcall %}
+  {{stats(metrics)}}
+  <div class="staff-grid staff-grid-wide">
+    <section class="white-card">
+      <h2>Needs your decision</h2>
+      <p class="muted">Open a queue to see the cases and their next actions.</p>
+      {% for label, matches, action, tone in attention if matches %}
+      <div class="staff-alert {{tone}}"><strong>{{matches|length}} · {{label}}</strong>
+        <a class="outline-btn" href="/dashboard?focus={{matches[0].group}}{% if matches[0].group in ('review', 'feedback') %}&amp;late=1{% endif %}#queue">{{action}}</a>
+      </div>
+      {% endfor %}
+      {% if overloaded %}<div class="staff-alert danger"><strong>{{overloaded}} · Evaluators over planning capacity</strong><a class="outline-btn" href="#workload">View workload</a></div>{% endif %}
+      {% if not overloaded and not (attention|map(attribute=1)|select|list) %}<p class="staff-empty">No outstanding alerts.</p>{% endif %}
+    </section>
+    <section class="white-card">
+      <h2>Where are ideas slowing down?</h2>
+      <p class="muted">Average calendar days in each current stage.</p>
+      {% for label, days, target in bottlenecks %}
+      <div class="staff-stage">
+        <div><strong>{{label}}</strong><span>{{days}} d / {{target}} d target</span></div>
+        {{meter(days, [days, target]|max, label, 'danger' if days >= target else 'neutral')}}
+      </div>
+      {% else %}<p class="staff-empty">No applications in progress.</p>{% endfor %}
+    </section>
+  </div>
+  <div class="staff-grid staff-grid-three">
+    <section class="white-card" id="pipeline">
+      <h2>Pipeline</h2><p class="muted">Ideas by current stage</p>
+      {{bars(pipeline, metrics[0][1], 'neutral')}}
+    </section>
+    <section class="white-card">
+      <h2>Submissions by month</h2><p class="muted">First submissions over the last six months</p>
+      {% set highest = months|map(attribute=1)|max %}
+      <div class="staff-columns" aria-label="Monthly submissions">
+        {% for month, count in months %}
+        <div><b>{{count}}</b>{{meter(count, highest, month ~ ' submissions')}}<small>{{month}}</small></div>
+        {% endfor %}
+      </div>
+    </section>
+    <section class="white-card" id="workload">
+      <h2>Evaluator workload</h2>
+      <p class="muted">Open assignments · planning capacity {{capacity}} per evaluator</p>
+      {% for person, count in workload %}
+      <div class="staff-stage"><div><strong>{{person}}</strong><span>{{count}} / {{capacity}}</span></div>
+        {{meter(count, capacity, person, 'danger' if count > capacity else 'orange')}}
+      </div>
+      {% else %}<p class="staff-empty">No open evaluator assignments.</p>{% endfor %}
+    </section>
+  </div>
+  <section class="white-card" id="queue">
+    <div class="staff-card-title"><div><h2>Ideas needing attention</h2><p class="muted">Overdue cases first, followed by priority and time remaining.</p></div>
+      <form method="get" action="/dashboard#queue" class="staff-filter"><input type="hidden" name="view" value="operations">
+        <label for="admin-focus">Queue</label>
+        <select id="admin-focus" name="focus">
+          <option value="">All open cases</option>
+          {% for key, label in [('assign','Awaiting assignment'), ('review','Evaluation'), ('feedback','Applicant response'), ('decision','Adjudication')] %}
+          <option value="{{key}}" {% if request.query_params.get('focus') == key %}selected{% endif %}>{{label}}</option>
+          {% endfor %}
+        </select><button class="outline-btn">Apply</button>
+      </form>
+    </div>
+    {% set reminder = request.query_params.get('reminder') %}
+    {% if reminder in ('sent', 'recent', 'unavailable') %}
+    <p class="staff-alert {{'neutral' if reminder == 'sent' else 'warning'}}" role="status">{{ {
+      'sent':'Reminder sent to the pending evaluators.',
+      'recent':'A reminder was already sent for this case in the past 24 hours.',
+      'unavailable':'No active, verified evaluator is waiting to submit a review for this case.'
+    }[reminder]}}</p>
+    {% endif %}
+    {% set focus = request.query_params.get('focus') %}
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Reference</th><th scope="col">Idea</th><th scope="col">Stage</th><th scope="col">Pending evaluator</th><th scope="col">Days in stage</th><th scope="col">Target status</th><th scope="col">Next action</th></tr></thead>
+      <tbody>
+      {% for row in rows if (not focus or row.group == focus) and (request.query_params.get('late') != '1' or row.overdue) %}
+      <tr><td>{{row.idea.reference}}</td><td><strong>{{row.idea.title}}</strong>{% if row.priority != 'normal' %}<small class="table-subtitle">{{row.priority|capitalize}} priority</small>{% endif %}</td><td>{{row.label}}</td><td>{{row.people}}</td><td>{{row.days}} / {{row.target}}</td>
+      <td><span class="staff-chip {{'danger' if row.overdue else 'warning' if row.target - row.days <= 2 else 'good'}}">{{'Overdue' if row.overdue else 'Due soon' if row.target - row.days <= 2 else 'On track'}}</span></td>
+      <td><a href="/ideas/{{row.idea.id}}#{{row.anchor}}">{{row.action}}</a>
+        {% if row.can_remind %}
+        <form method="post" action="/ideas/{{row.idea.id}}/remind-evaluators"><button class="staff-text-action">Send reminder</button></form>
+        {% endif %}
+      </td></tr>
+      {% else %}<tr><td colspan="7">No ideas match this queue.</td></tr>{% endfor %}
+      </tbody>
+    </table></div>
+  </section>
+  {% if history %}
+  <details class="white-card management-disclosure">
+    <summary><strong>Decided applications</strong><span>{{history|length}}</span></summary>
+    <div class="table-scroll"><table><thead><tr><th scope="col">Idea</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+      <tbody>{% for idea in history %}<tr><td><strong>{{idea.title}}</strong><small class="table-subtitle">{{idea.reference}}</small></td><td>{{idea.status|title}}</td><td><a href="/ideas/{{idea.id}}">View case</a></td></tr>{% endfor %}</tbody>
+    </table></div>
+  </details>
+  {% endif %}
+</div>
+{% endblock %}

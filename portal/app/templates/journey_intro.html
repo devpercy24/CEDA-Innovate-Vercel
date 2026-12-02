@@ -1,0 +1,8 @@
+{% extends 'app_base.html' %}
+{% block title %}Begin an idea — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="page-intro"><div><small>MY WORKSPACE / NEW IDEA</small><h1>Let's shape your next idea.</h1><p class="muted">A guided process to help you prepare a clear and complete submission.</p></div></div>
+<div class="intake-hero white-card"><div><p class="eyebrow">IDEA 360</p><h2>From first thought to a stronger proposal.</h2><p>Five short stages. Mostly choices, with a few descriptions in your own words. Save your progress and come back any time.</p><form action="/ideas/new" method="post"><button class="btn btn-large" type="submit">Start Idea 360 &nbsp; →</button></form><small>Nothing is sent to reviewers until you complete the final stage.</small></div><div class="intake-illustration" aria-hidden="true"><span>01</span><b>IDEA<br>360</b><div class="intake-orbit"></div></div></div>
+<div class="intro-stage-grid">{% for stage in [('01','Your idea','What problem will you solve?'),('02','Your market','Who and where?'),('03','Your plan','Timeline and risks'),('04','Your figures','Costs, funding and returns'),('05','Submit','Check and send')] %}<div><b>{{stage[0]}}</b><strong>{{stage[1]}}</strong><small>{{stage[2]}}</small></div>{% endfor %}</div>
+{% if drafts %}<section class="white-card"><div class="card-heading"><h3>Continue where you left off</h3><span class="status">Saved drafts</span></div>{% for d in drafts %}<div class="queue-item"><div><strong>{{d.title}}</strong><small class="table-subtitle">{{d.reference}}</small></div><a class="outline-btn" href="/journey/{{d.id}}/1">Continue →</a></div>{% endfor %}</section>{% endif %}
+{% endblock %}

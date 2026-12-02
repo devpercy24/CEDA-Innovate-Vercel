@@ -1,0 +1,106 @@
+{
+  "agriculture": {
+    "focus": "Agriculture, livestock, food production and agritech",
+    "questions": [
+      "Which farming, livestock, processing or distribution activity is the proposal trying to improve?",
+      "What customer or producer evidence demonstrates a need for this specific solution?",
+      "What inputs, animal welfare, quality, safety and supply arrangements apply to this particular proposal?"
+    ],
+    "actions": [
+      "Define the exact product, service or production activity and test it with a small relevant user group.",
+      "Get evidence of costs, required skills and suppliers for the specific agricultural value chain.",
+      "Confirm any animal-health, crop, land, food-safety or trading requirements that actually apply to the idea."
+    ]
+  },
+  "energy": {
+    "focus": "Energy products and services",
+    "questions": [
+      "How much energy is needed at peak demand and during low-generation periods?",
+      "Who will install, maintain and safely dispose of components?",
+      "Which approvals, warranties and connection requirements apply?"
+    ],
+    "actions": [
+      "Compare a realistic demand profile with proposed equipment capacity.",
+      "Request priced installation, maintenance and replacement quotes.",
+      "Check technical certification, safety and grid connection requirements with the relevant authority."
+    ]
+  },
+  "digital": {
+    "focus": "Digital solutions",
+    "questions": [
+      "What existing service does the intended user use today?",
+      "What evidence shows people will switch to the proposed solution?",
+      "How will you protect accounts, data and service availability?"
+    ],
+    "actions": [
+      "Test a clickable prototype with a small number of intended users and record actual task completion.",
+      "Specify the data collected, access permissions and the process for account recovery.",
+      "Estimate hosting, support, security and customer acquisition costs separately."
+    ]
+  },
+  "manufacturing": {
+    "focus": "Manufacturing and supply",
+    "questions": [
+      "What is the production capacity and expected material wastage?",
+      "What is the minimum economic order size?",
+      "How will quality and machine downtime be managed?"
+    ],
+    "actions": [
+      "Create a bill of materials and validate unit costs with at least two suppliers.",
+      "Prototype one production batch and measure labour, rejects and cycle time.",
+      "Confirm product safety, required standards and any relevant licences."
+    ]
+  },
+  "health": {
+    "focus": "Health and wellbeing",
+    "questions": [
+      "Who is qualified to deliver and supervise the service?",
+      "What evidence supports the claimed benefit and safeguards users?",
+      "Will any medical or personal information be handled?"
+    ],
+    "actions": [
+      "Define safety limits, escalation arrangements and staff qualification requirements.",
+      "Assess health-sector permissions and personal-data responsibilities before piloting.",
+      "Test usability and service delivery without making unsupported clinical claims."
+    ]
+  },
+  "finance": {
+    "focus": "Financial inclusion",
+    "questions": [
+      "Which payment or finance friction does the idea remove?",
+      "Who bears fraud, default and refund risk?",
+      "Which financial regulations and customer protection requirements apply?"
+    ],
+    "actions": [
+      "Map each money movement and its reconciliation and dispute process.",
+      "Estimate transaction fees, unsuccessful payments, refunds and fraud losses.",
+      "Confirm licensing, consumer protection, identity verification and data handling requirements before launch."
+    ]
+  },
+  "services": {
+    "focus": "Local services and community",
+    "questions": [
+      "What measurable time, cost or service quality benefit is expected?",
+      "What happens when demand is higher than available capacity?",
+      "How will complaints and service quality be tracked?"
+    ],
+    "actions": [
+      "Pilot the service with a limited group and record time and satisfaction results.",
+      "Map staffing, travel, service times and peak capacity.",
+      "Set a complaint resolution process and a way to follow up with customers."
+    ]
+  },
+  "other": {
+    "focus": "Innovation delivery",
+    "questions": [
+      "Who experiences the problem and how frequently?",
+      "What alternatives do those people use today?",
+      "What would prove the idea works before full investment?"
+    ],
+    "actions": [
+      "Interview people affected by the problem and record what they currently do.",
+      "Build the smallest useful pilot and define measurable success criteria.",
+      "Gather independent quotations and confirm the approvals relevant to delivery."
+    ]
+  }
+}

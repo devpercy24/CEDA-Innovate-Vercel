@@ -1,0 +1,79 @@
+
+{% extends 'auth_base.html' %}
+
+{% block title %}Log in — CEDA Innovate{% endblock %}
+
+{% block auth_top %}
+New to CEDA? <a href="/register">Create account</a>
+{% endblock %}
+
+{% block auth_content %}
+
+<p class="eyebrow">SIGN IN</p>
+
+<h1>Welcome back</h1>
+
+<p class="muted">
+    Log in to access your CEDA innovation portal.
+</p>
+
+{% if expired %}
+<div class="inline-error" role="alert">
+    Your session ended after 30 minutes of inactivity.
+    Please sign in again.
+</div>
+{% endif %}
+
+{% if verified %}
+<div class="form-success" role="status">
+    Account verified successfully. You can now sign in.
+</div>
+{% endif %}
+
+{% if registered %}
+<div class="form-success" role="status">
+    Account created successfully!
+    You can now log in using your email and password.
+</div>
+{% endif %}
+
+<form method="post" action="/login">
+
+    <label>
+        Email address
+        <input
+            type="email"
+            name="email"
+            placeholder="Enter your email address"
+            required
+            autocomplete="email"
+        >
+    </label>
+
+    <label>
+        Password
+        <input
+            type="password"
+            name="password"
+            placeholder="Enter your password"
+            required
+            autocomplete="current-password"
+        >
+    </label>
+
+    <div class="form-foot">
+        <a href="/forgot">Forgot password?</a>
+    </div>
+
+    <button class="btn wide" type="submit">
+        Log in
+    </button>
+
+</form>
+
+<p class="centered small muted">
+    Don't have an account?
+    <a href="/register">Create account</a>
+</p>
+
+{% endblock %}

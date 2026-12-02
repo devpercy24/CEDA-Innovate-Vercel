@@ -1,0 +1,25 @@
+{% extends 'app_base.html' %}
+{% from 'staff_macros.html' import heading, stats %}
+{% block title %}Super administrator overview — CEDA Innovate{% endblock %}
+{% block workspace_content %}
+<div class="staff-dashboard">
+  {% call heading('WORKSPACE / SUPER ADMINISTRATION', 'Access and oversight', 'Manage staff roles, review account access and follow changes across the portal.') %}
+    <a class="outline-btn" href="/dashboard?view=operations">Innovation operations</a>
+    <a class="btn" href="/admin#accounts">Manage accounts</a>
+  {% endcall %}
+  {{stats(metrics)}}
+  <div class="staff-grid">
+    <section class="white-card"><h2>People and permissions</h2>
+      <p class="muted">Choose a role to review its accounts and manage permissions.</p>
+      {% for role, count in roles %}
+      <div class="staff-case"><a href="/admin?account_role={{role}}#accounts">{{role_names.get(role, role)}}</a><strong>{{count}}</strong></div>
+      {% endfor %}
+    </section>
+    <section class="white-card"><div class="staff-card-title"><h2>Recent account changes</h2><a href="/admin/audit">Full audit trail</a></div>
+      {% for change in changes %}
+      <div class="staff-case"><div><strong>{{change.action|replace('user.', '')|replace('_',' ')|capitalize}}</strong><small class="table-subtitle">Account #{{change.entity_id}} · {{change.created_at.strftime('%d %b %Y · %H:%M')}} UTC</small></div></div>
+      {% else %}<p class="staff-empty">No account changes recorded yet.</p>{% endfor %}
+    </section>
+  </div>
+</div>
+{% endblock %}

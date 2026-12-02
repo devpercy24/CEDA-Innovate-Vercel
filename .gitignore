@@ -1,0 +1,26 @@
+# Never publish credentials, application data or deployment metadata.
+.env
+.env.*
+!.env.example
+.vercel/
+instance/
+private_uploads/
+*INITIAL_ACCOUNTS.txt
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.sql.gz
+*.dump
+*.pem
+*.key
+*.log
+*.zip
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.DS_Store
+Thumbs.db

@@ -1,0 +1,39 @@
+# Secrets and account data (never commit)
+.env
+.env.*
+!.env.example
+instance/
+private_uploads/
+*.sqlite
+*.sqlite3
+*.db
+*.db-*
+*.log
+
+# Python / local dependencies
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors / operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Generated archives
+*.zip
+
+.vercel/
+*.pem
+*.key
+*INITIAL_ACCOUNTS.txt
