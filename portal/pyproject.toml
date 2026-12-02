@@ -1,2 +1,21 @@
+[project]
+name = "ceda-innovate"
+version = "1.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.30,<1",
+    "SQLAlchemy>=2.0,<3",
+    "PyMySQL>=1.1,<2",
+    "Jinja2>=3.1,<4",
+    "python-multipart>=0.0.18,<1",
+    "email-validator>=2.2,<3",
+    "httpx>=0.27,<1",
+    "tzdata>=2025.1,<2028",
+    "Pillow>=11,<13",
+    "reportlab>=4,<5",
+    "psycopg[binary]>=3.2,<4"
+]
+
 [tool.vercel]
 entrypoint = "app.main:app"
